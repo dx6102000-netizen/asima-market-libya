@@ -15,6 +15,10 @@ header{background:var(--green);color:white;padding:18px 16px;position:sticky;top
 header .wrap,main{max-width:1000px;margin:auto}
 h1{font-size:22px;margin:0 0 5px}
 .sub{opacity:.8;font-size:13px}
+.store-logo{display:block;max-width:180px;max-height:65px;object-fit:contain;margin-bottom:7px}
+.store-cover{width:100%;max-height:300px;object-fit:cover;border-radius:16px;display:block;margin-bottom:14px}
+.welcome-message{background:white;border-radius:14px;padding:14px;margin:12px 0;font-weight:600}
+.announcement{background:var(--gold);color:#222;padding:12px 15px;border-radius:12px;margin:12px 0;font-weight:700;text-align:center}
 .tools{display:flex;gap:8px;margin-top:14px}
 input,select,textarea,button{font:inherit;border-radius:12px;padding:12px;border:1px solid #ddd}
 input,select,textarea{width:100%;background:white}
@@ -77,6 +81,7 @@ label{display:block;font-size:13px;margin:10px 0 5px}
 
 <header>
 <div class="wrap">
+<img id="storeLogo" class="store-logo hidden" alt="شعار المتجر">
 <h1 id="store">العاصمة ماركت</h1>
 <div class="sub">تسوّق احتياجاتك اليومية بسهولة – بنغازي، ليبيا</div>
 <div class="tools">
@@ -89,6 +94,13 @@ label{display:block;font-size:13px;margin:10px 0 5px}
 </header>
 
 <main>
+
+<!-- صورة الغلاف ورسالة الترحيب والإعلان -->
+<section id="storefrontArea">
+<img id="storeCover" class="store-cover hidden" alt="غلاف العاصمة ماركت">
+<div id="welcomeMessage" class="welcome-message hidden"></div>
+<div id="announcement" class="announcement hidden"></div>
+</section>
 
 <section class="panel" id="accountPanel">
 <h3>حسابك في العاصمة ماركت</h3>
@@ -244,7 +256,7 @@ label{display:block;font-size:13px;margin:10px 0 5px}
 </section>
 
 <footer class="muted" style="text-align:center;padding:20px">
-العاصمة ماركت – ليبيا
+<span id="footerStoreName">العاصمة ماركت</span> – ليبيا
 </footer>
 
 </main>
@@ -308,6 +320,66 @@ function setMessage(selector,message,type='muted'){
 const el=$(selector);
 el.textContent=message;
 el.className='status-message '+type;
+}
+
+/* تطبيق إعدادات واجهة المتجر */
+function applyStorefrontSettings(){
+const storeName=String(config.storeName||'العاصمة ماركت').trim();
+
+$('#store').textContent=storeName;
+$('#footerStoreName').textContent=storeName;
+document.title=storeName+' - ليبيا';
+
+/* الشعار */
+const logo=String(config.storeLogo||'').trim();
+
+if(logo){
+$('#storeLogo').src=logo;
+$('#storeLogo').classList.remove('hidden');
+$('#store').classList.add('hidden');
+}else{
+$('#storeLogo').removeAttribute('src');
+$('#storeLogo').classList.add('hidden');
+$('#store').classList.remove('hidden');
+}
+
+/* صورة الغلاف */
+const cover=String(config.storeCover||'').trim();
+
+if(cover){
+$('#storeCover').src=cover;
+$('#storeCover').classList.remove('hidden');
+}else{
+$('#storeCover').removeAttribute('src');
+$('#storeCover').classList.add('hidden');
+}
+
+/* رسالة الترحيب */
+const welcome=String(config.welcomeMessage||'').trim();
+
+if(welcome){
+$('#welcomeMessage').textContent=welcome;
+$('#welcomeMessage').classList.remove('hidden');
+}else{
+$('#welcomeMessage').textContent='';
+$('#welcomeMessage').classList.add('hidden');
+}
+
+/* الإعلان */
+const announcement=String(config.announcementText||'').trim();
+
+const announcementEnabled=
+config.announcementEnabled===true||
+config.announcementEnabled===1||
+config.announcementEnabled==='true';
+
+if(announcementEnabled&&announcement){
+$('#announcement').textContent=announcement;
+$('#announcement').classList.remove('hidden');
+}else{
+$('#announcement').textContent='';
+$('#announcement').classList.add('hidden');
+}
 }
 
 function showAuth(mode){
@@ -505,7 +577,8 @@ async function init(){
 try{
 config=await getJSON('/api/config');
 
-$('#store').textContent=config.storeName||'العاصمة ماركت';
+/* تطبيق إعدادات الاسم والشعار والغلاف والترحيب والإعلان */
+applyStorefrontSettings();
 
 const earn=Number(config.loyaltyEarnAmount||100);
 const redeem=Number(config.loyaltyRedeemPoints||100);
@@ -650,7 +723,7 @@ function getRedeem(){
 if(!customer||!$('#redeemPoints').checked)
 return {points:0,discount:0};
 
-const balance=Number(pointsData.points??customer.points??0);
+const balance=Number(pointsData.points??customer?.points??0);
 const step=Number(config.loyaltyRedeemPoints||100);
 const value=Number(config.loyaltyRedeemValue||5);
 const subtotal=cartSubtotal();
