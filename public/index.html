@@ -1,4 +1,3 @@
-
 <!doctype html>
 <html lang="ar" dir="rtl">
 <head>
@@ -6,7 +5,6 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#173f2a">
 <title>العاصمة ماركت - ليبيا</title>
-
 <style>
 :root{--green:#173f2a;--gold:#e8b84a;--bg:#f5f6f2}
 *{box-sizing:border-box}
@@ -28,6 +26,34 @@ main{padding:16px}
 .announcement{background:var(--gold);color:#222;text-align:center;padding:11px 14px;font-weight:700;font-size:14px}
 .cover{width:100%;height:190px;object-fit:cover;border-radius:16px;margin:0 0 12px;display:none}
 .welcome{background:white;border-radius:14px;padding:13px 15px;margin:12px 0;font-weight:600;color:var(--green);display:none}
+/* لوحة الإعلانات المصورة */
+.banner-section{display:none;margin:12px 0 18px}
+.banner-track{
+display:flex;
+gap:12px;
+overflow-x:auto;
+scroll-snap-type:x mandatory;
+scroll-behavior:smooth;
+-webkit-overflow-scrolling:touch;
+border-radius:16px;
+scrollbar-width:none
+}
+.banner-track::-webkit-scrollbar{display:none}
+.banner-slide{
+flex:0 0 100%;
+min-width:100%;
+scroll-snap-align:center;
+overflow:hidden;
+border-radius:16px;
+background:#eee
+}
+.banner-slide img{
+display:block;
+width:100%;
+height:190px;
+object-fit:cover;
+border-radius:16px
+}
 .chips{display:flex;gap:8px;overflow:auto;padding:8px 0 16px}
 .chips button{white-space:nowrap;background:white;color:#333;border:1px solid #ddd}
 .chips button.active{background:var(--green);color:white}
@@ -75,14 +101,12 @@ label{display:block;font-size:13px;margin:10px 0 5px}
 .grid{grid-template-columns:repeat(4,minmax(0,1fr))}
 .product img{height:150px}
 .cover{height:280px}
+.banner-slide img{height:300px}
 }
 </style>
 </head>
-
 <body>
-
 <div id="announcementBar" class="announcement hidden"></div>
-
 <header>
 <div class="wrap">
 <div class="brand-row">
@@ -100,23 +124,21 @@ label{display:block;font-size:13px;margin:10px 0 5px}
 </div>
 </div>
 </header>
-
 <main>
-
 <img id="storeCover" class="cover" alt="صورة المتجر">
 <div id="welcomeMessage" class="welcome"></div>
-
+<!-- لوحة إعلانات الصور التي يديرها المدير -->
+<section id="storeBanners" class="banner-section" aria-label="إعلانات المتجر">
+<div id="bannerTrack" class="banner-track"></div>
+</section>
 <section class="panel" id="accountPanel">
 <h3>حسابك في العاصمة ماركت</h3>
-
 <div id="loggedOut">
 <p class="muted">تقدر تتسوق كزائر، ولإتمام الطلب وحفظ بياناتك ونقاطك سجّل دخولك أو أنشئ حساباً.</p>
-
 <div class="auth-tabs">
 <button id="loginTab" class="active" type="button" onclick="showAuth('login')">تسجيل دخول</button>
 <button id="registerTab" type="button" onclick="showAuth('register')">عميل جديد</button>
 </div>
-
 <form id="authForm">
 <div id="registerNameBox" class="hidden">
 <label>الاسم الكامل</label>
@@ -130,7 +152,6 @@ label{display:block;font-size:13px;margin:10px 0 5px}
 </form>
 <p id="authMessage" class="status-message muted"></p>
 </div>
-
 <div id="loggedIn" class="hidden">
 <div class="account">
 <strong>مرحباً بك في العاصمة ماركت ❤️</strong>
@@ -138,7 +159,6 @@ label{display:block;font-size:13px;margin:10px 0 5px}
 <p id="customerPhone"></p>
 <p>تصنيفك: <span id="customerTier" class="tier tier-normal">عادي</span></p>
 <p>نقاطك: <strong id="customerPoints">0</strong> نقطة</p>
-
 <div class="points-box">
 <strong>مكافآت العاصمة ماركت 🎁</strong>
 <p class="muted">اجمع النقاط مع مشترياتك واستبدلها بخصومات على طلباتك.</p>
@@ -152,7 +172,6 @@ label{display:block;font-size:13px;margin:10px 0 5px}
 </div>
 </div>
 </section>
-
 <section>
 <div class="row">
 <h2>تسوّق المنتجات</h2>
@@ -163,16 +182,13 @@ label{display:block;font-size:13px;margin:10px 0 5px}
 <div class="empty">جاري تحميل المنتجات...</div>
 </div>
 </section>
-
 <section class="panel" id="cart">
 <h2>سلة المشتريات</h2>
 <div id="cartItems" class="muted">السلة فارغة حالياً</div>
-
 <div class="row">
 <span>المجموع</span>
 <span class="total" id="subtotal">0.00 د.ل</span>
 </div>
-
 <div class="panel" style="background:#f8f8f5;margin:12px 0">
 <h3>الكوبونات والنقاط</h3>
 <label>كود الخصم</label>
@@ -181,20 +197,17 @@ label{display:block;font-size:13px;margin:10px 0 5px}
 <button type="button" id="couponButton" onclick="checkCoupon()">تحقق</button>
 </div>
 <p id="couponMessage" class="status-message muted"></p>
-
 <div class="checkline">
 <input type="checkbox" id="redeemPoints">
 <label for="redeemPoints" style="margin:0">استخدام نقاطي للحصول على خصم</label>
 </div>
 <p id="redeemInfoCart" class="muted"></p>
 </div>
-
 <div class="row"><span>خصم الكوبون</span><strong id="couponDiscount">0.00 د.ل</strong></div>
 <div class="row"><span>خصم النقاط</span><strong id="pointsDiscount">0.00 د.ل</strong></div>
 <div class="row"><span>التوصيل</span><strong id="deliveryFee">0.00 د.ل</strong></div>
 <div class="row"><span>الإجمالي المتوقع</span><span class="total" id="grandTotal">0.00 د.ل</span></div>
 <p class="muted" id="deliveryInfo"></p>
-
 <h3>بيانات التوصيل</h3>
 <form id="orderForm">
 <label>الاسم الكامل</label>
@@ -225,15 +238,12 @@ label{display:block;font-size:13px;margin:10px 0 5px}
 </form>
 <p class="status-message muted" id="orderMessage"></p>
 </section>
-
 <footer class="muted" style="text-align:center;padding:20px">
 العاصمة ماركت – ليبيا
 </footer>
 </main>
-
 <script>
 const $=s=>document.querySelector(s);
-
 let products=[];
 let cart={};
 let category="الكل";
@@ -245,33 +255,56 @@ let coupon=null;
 let couponChecked=false;
 let pointsData={points:0,history:[]};
 let loadingOrder=false;
-
 const money=n=>Number(n||0).toFixed(2)+" د.ل";
-
 function esc(s){
 return String(s??'').replace(/[&<>"']/g,c=>({
 '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
 }[c]));
 }
-
 function safeImageUrl(value){
 const url=String(value||'').trim();
 if(!url)return '';
 try{
 const parsed=new URL(url,window.location.origin);
 return ['http:','https:'].includes(parsed.protocol)?parsed.href:'';
-}catch(e){return '';}
+}catch(e){return ''}
 }
-
+/* عرض إعلانات الصور القادمة من إعدادات المتجر */
+function renderStoreBanners(){
+const section=$('#storeBanners');
+const track=$('#bannerTrack');
+if(!section||!track)return;
+const banners=Array.isArray(config.banners)?config.banners:[];
+const validBanners=banners
+.filter(b=>b&&b.active!==0&&b.active!=='0'&&b.active!==false)
+.map(b=>({
+id:b.id,
+url:safeImageUrl(b.image_url||b.imageUrl)
+}))
+.filter(b=>b.url);
+if(!validBanners.length){
+track.innerHTML='';
+section.style.display='none';
+return;
+}
+track.innerHTML=validBanners.map((banner,index)=>`
+<div class="banner-slide">
+<img
+src="${esc(banner.url)}"
+alt="إعلان ${index+1}"
+loading="${index===0?'eager':'lazy'}"
+decoding="async">
+</div>
+`).join('');
+section.style.display='block';
+}
 /* تطبيق إعدادات واجهة المتجر القادمة من إدارة الموقع */
 function applyStorefrontSettings(){
 const name=String(config.storeName||'العاصمة ماركت').trim();
 $('#store').textContent=name;
 document.title=name+' - ليبيا';
-
 const logo=safeImageUrl(config.storeLogo);
 const logoElement=$('#storeLogo');
-
 if(logo){
 logoElement.src=logo;
 logoElement.style.display='block';
@@ -279,10 +312,8 @@ logoElement.style.display='block';
 logoElement.removeAttribute('src');
 logoElement.style.display='none';
 }
-
 const cover=safeImageUrl(config.storeCover);
 const coverElement=$('#storeCover');
-
 if(cover){
 coverElement.src=cover;
 coverElement.style.display='block';
@@ -290,10 +321,8 @@ coverElement.style.display='block';
 coverElement.removeAttribute('src');
 coverElement.style.display='none';
 }
-
 const welcome=String(config.welcomeMessage||'').trim();
 const welcomeElement=$('#welcomeMessage');
-
 if(welcome){
 welcomeElement.textContent=welcome;
 welcomeElement.style.display='block';
@@ -301,14 +330,11 @@ welcomeElement.style.display='block';
 welcomeElement.textContent='';
 welcomeElement.style.display='none';
 }
-
 const announcement=String(config.announcementText||'').trim();
 const enabled=config.announcementEnabled===true||
 config.announcementEnabled===1||
 config.announcementEnabled==='true';
-
 const bar=$('#announcementBar');
-
 if(enabled&&announcement){
 bar.textContent=announcement;
 bar.classList.remove('hidden');
@@ -316,8 +342,9 @@ bar.classList.remove('hidden');
 bar.textContent='';
 bar.classList.add('hidden');
 }
+/* عرض لوحة الإعلانات المصورة */
+renderStoreBanners();
 }
-
 async function request(path,options={}){
 const headers={...options.headers};
 if(authToken)headers.Authorization='Bearer '+authToken;
@@ -327,19 +354,16 @@ try{d=await r.json()}catch(e){throw Error('استجابة الخادم غير م
 if(!r.ok)throw Error(d.error||d.message||'حدث خطأ');
 return d;
 }
-
 async function getJSON(path){
 const r=await fetch(path);
 if(!r.ok)throw Error('تعذر تحميل البيانات');
 return await r.json();
 }
-
 function setMessage(selector,message,type='muted'){
 const el=$(selector);
 el.textContent=message;
 el.className='status-message '+type;
 }
-
 function showAuth(mode){
 authMode=mode;
 $('#loginTab').classList.toggle('active',mode==='login');
@@ -349,7 +373,6 @@ $('#registerNameBox').classList.toggle('hidden',mode!=='register');
 $('#registerName').required=mode==='register';
 $('#authMessage').textContent='';
 }
-
 function tierInfo(value){
 const v=String(value||'عادي').toLowerCase();
 if(v.includes('gold')||v.includes('ذهبي'))return {name:'ذهبي',className:'tier-gold'};
@@ -357,11 +380,9 @@ if(v.includes('silver')||v.includes('فضي'))return {name:'فضي',className:'t
 if(v.includes('bronze')||v.includes('برونزي'))return {name:'برونزي',className:'tier-bronze'};
 return {name:'عادي',className:'tier-normal'};
 }
-
 function showAccount(){
 $('#loggedOut').classList.toggle('hidden',!!customer);
 $('#loggedIn').classList.toggle('hidden',!customer);
-
 if(customer){
 $('#customerName').textContent='الاسم: '+(customer.name||'');
 $('#customerPhone').textContent='رقم الهاتف: '+(customer.phone||'');
@@ -369,7 +390,6 @@ const tier=tierInfo(customer.tier||customer.level||customer.customer_tier);
 $('#customerTier').textContent=tier.name;
 $('#customerTier').className='tier '+tier.className;
 $('#customerPoints').textContent=Number(pointsData.points??customer.points??0);
-
 const f=$('#orderForm');
 f.elements.name.value=customer.name==='عميل'?'':customer.name||'';
 f.elements.phone.value=customer.phone||'';
@@ -378,7 +398,6 @@ f.elements.address.value=customer.address||'';
 f.elements.landmark.value=customer.landmark||'';
 }
 }
-
 async function loadPoints(){
 if(!authToken)return;
 try{
@@ -402,7 +421,6 @@ history.slice(0,15).map(x=>`
 $('#pointsHistory').innerHTML='<p class="muted">تعذر تحميل سجل النقاط.</p>';
 }
 }
-
 async function loadCustomer(){
 if(!authToken){customer=null;showAccount();return}
 try{
@@ -417,20 +435,16 @@ localStorage.removeItem('asima_customer_token');
 showAccount();
 }
 }
-
 $('#authForm').onsubmit=async e=>{
 e.preventDefault();
 const f=e.target;
 const d=Object.fromEntries(new FormData(f));
-
 if(authMode==='register'&&!String(d.name||'').trim()){
 setMessage('#authMessage','اكتب اسمك الكامل أولاً.','error');
 return;
 }
-
 setMessage('#authMessage','جارٍ التحقق...');
 $('#authButton').disabled=true;
-
 try{
 const path=authMode==='login'?'/api/auth/login':'/api/auth/register';
 const out=await request(path,{
@@ -453,7 +467,6 @@ setMessage('#authMessage',err.message,'error');
 $('#authButton').disabled=false;
 }
 };
-
 function logout(){
 authToken='';
 customer=null;
@@ -466,29 +479,22 @@ showAccount();
 drawCart();
 setMessage('#authMessage','تم تسجيل الخروج بنجاح.','success');
 }
-
 async function init(){
 try{
 config=await getJSON('/api/config');
-
-/* عرض إعدادات المتجر التي يتحكم بها المدير */
+/* عرض إعدادات المتجر والإعلانات التي يتحكم بها المدير */
 applyStorefrontSettings();
-
 const earn=Number(config.loyaltyEarnAmount||100);
 const redeem=Number(config.loyaltyRedeemPoints||100);
 const value=Number(config.loyaltyRedeemValue||5);
-
 $('#pointsRule').textContent=`كل ${earn} د.ل مشتريات تمنحك نقطة، وكل ${redeem} نقطة = خصم ${value} د.ل.`;
 updateDeliveryInfo();
-
 const catsData=await getJSON('/api/categories');
 const cats=Array.isArray(catsData)?catsData:Array.isArray(catsData.categories)?catsData.categories:[];
 const allCats=['الكل',...cats.filter(c=>c!=='الكل')];
-
 $('#categories').innerHTML=allCats.map(c=>
 `<button type="button" class="${c==='الكل'?'active':''}" data-cat="${esc(c)}">${esc(c)}</button>`
 ).join('');
-
 $('#categories').onclick=e=>{
 const b=e.target.closest('button');
 if(!b)return;
@@ -496,18 +502,15 @@ category=b.dataset.cat;
 document.querySelectorAll('.chips button').forEach(x=>x.classList.toggle('active',x===b));
 load();
 };
-
 $('#search').oninput=load;
 $('#redeemPoints').onchange=drawCart;
 $('#fulfillment').onchange=()=>{updateDeliveryInfo();drawCart()};
-
 $('#couponCode').addEventListener('input',()=>{
 coupon=null;
 couponChecked=false;
 $('#couponMessage').textContent='';
 drawCart();
 });
-
 await loadCustomer();
 await load();
 }catch(e){
@@ -515,7 +518,6 @@ $('#products').innerHTML='<div class="empty">تعذر الاتصال بالخا�
 console.error(e);
 }
 }
-
 function updateDeliveryInfo(){
 const fee=Number(config.deliveryFee||0);
 const enabled=config.freeDeliveryEnabled===true||config.freeDeliveryEnabled===1||config.freeDeliveryEnabled==='true';
@@ -524,14 +526,12 @@ $('#deliveryInfo').textContent=enabled?
 `رسوم التوصيل ${money(fee)}. التوصيل مجاني للطلبات التي تبلغ ${money(minimum)} أو أكثر خلال فترة العرض.`
 :`رسوم التوصيل ${money(fee)}.`;
 }
-
 async function load(){
 try{
 const p=new URLSearchParams({q:$('#search').value,category});
 const data=await getJSON('/api/products?'+p);
 products=Array.isArray(data)?data:Array.isArray(data.products)?data.products:[];
 $('#resultCount').textContent=products.length+' منتج';
-
 $('#products').innerHTML=products.length?
 products.map(x=>`
 <article class="product">
@@ -541,13 +541,11 @@ products.map(x=>`
 <button type="button" style="width:100%" onclick="add(${Number(x.id)})">أضف للسلة</button>
 </article>`).join('')
 :'<div class="empty">لا توجد منتجات حالياً.</div>';
-
 drawCart();
 }catch(e){
 $('#products').innerHTML='<div class="empty">تعذر تحميل المنتجات. حاول تحديث الصفحة.</div>';
 }
 }
-
 function add(id){
 const p=products.find(x=>Number(x.id)===Number(id));
 if(!p)return;
@@ -557,7 +555,6 @@ couponChecked=false;
 $('#couponMessage').textContent='';
 drawCart();
 }
-
 function change(id,d){
 cart[id]=(cart[id]||0)+d;
 if(cart[id]<=0)delete cart[id];
@@ -566,14 +563,12 @@ couponChecked=false;
 $('#couponMessage').textContent='';
 drawCart();
 }
-
 function cartSubtotal(){
 return Object.entries(cart).reduce((sum,[id,q])=>{
 const p=products.find(x=>Number(x.id)===Number(id));
 return sum+(p?Number(p.price)*q:0);
 },0);
 }
-
 function getRedeem(){
 if(!customer||!$('#redeemPoints').checked)return {points:0,discount:0};
 const balance=Number(pointsData.points??customer.points??0);
@@ -586,7 +581,6 @@ const maxUnits=Math.floor(subtotal/value);
 const count=Math.min(units,maxUnits);
 return {points:count*step,discount:count*value};
 }
-
 function getDeliveryFee(sub){
 if($('#fulfillment').value==='pickup')return 0;
 let fee=Number(config.deliveryFee||0);
@@ -595,13 +589,11 @@ const minimum=Number(config.freeDeliveryMinimum||50);
 if(enabled&&sub>=minimum)fee=0;
 return fee;
 }
-
 function drawCart(){
 const items=Object.entries(cart).map(([id,q])=>({p:products.find(x=>Number(x.id)===Number(id)),q})).filter(x=>x.p);
 $('#count').textContent=items.reduce((a,x)=>a+x.q,0);
 const sub=cartSubtotal();
 $('#subtotal').textContent=money(sub);
-
 $('#cartItems').innerHTML=items.length?
 items.map(({p,q})=>`
 <div class="cartline">
@@ -613,34 +605,28 @@ ${q}
 </div>
 </div>`).join('')
 :'السلة فارغة حالياً';
-
 const redeem=getRedeem();
 const fee=getDeliveryFee(sub);
 let couponDiscount=couponChecked&&coupon?Number(coupon.discount||0):0;
 couponDiscount=Math.min(couponDiscount,Math.max(0,sub-redeem.discount));
 const total=Math.max(0,sub-couponDiscount-redeem.discount+fee);
-
 $('#couponDiscount').textContent=money(couponDiscount);
 $('#pointsDiscount').textContent=money(redeem.discount);
 $('#deliveryFee').textContent=money(fee);
 $('#grandTotal').textContent=money(total);
-
 const balance=Number(pointsData.points??customer?.points??0);
 $('#redeemInfoCart').textContent=customer?
 `رصيدك ${balance} نقطة. الخصم المحسوب حالياً ${money(redeem.discount)}.`
 :'سجّل الدخول لاستخدام نقاطك.';
 $('#redeemPoints').disabled=!customer||balance<=0;
 }
-
 async function checkCoupon(){
 const code=$('#couponCode').value.trim();
 if(!code){setMessage('#couponMessage','أدخل كود الكوبون أولاً.','error');return}
 if(!authToken||!customer){setMessage('#couponMessage','سجّل الدخول للتحقق من الكوبون.','error');return}
 if(cartSubtotal()<=0){setMessage('#couponMessage','أضف منتجات للسلة أولاً.','error');return}
-
 $('#couponButton').disabled=true;
 setMessage('#couponMessage','جارٍ التحقق من الكوبون...');
-
 try{
 const d=await request('/api/coupons/check',{
 method:'POST',
@@ -663,69 +649,56 @@ drawCart();
 $('#couponButton').disabled=false;
 }
 }
-
 $('#orderForm').onsubmit=async e=>{
 e.preventDefault();
 if(loadingOrder)return;
-
 if(!authToken||!customer){
 setMessage('#orderMessage','سجّل الدخول أو أنشئ حساباً أولاً لإتمام الطلب.','error');
 $('#accountPanel').scrollIntoView({behavior:'smooth'});
 return;
 }
-
 const items=Object.entries(cart).map(([id,quantity])=>({id:Number(id),quantity:Number(quantity)}));
 if(!items.length){setMessage('#orderMessage','أضف منتجات للسلة أولاً.','error');return}
-
 const form=e.target;
 const d=Object.fromEntries(new FormData(form));
-
 if(!String(d.name||'').trim()||!String(d.phone||'').trim()||!String(d.address||'').trim()){
 setMessage('#orderMessage','تأكد من إدخال الاسم والهاتف والعنوان.','error');
 return;
 }
-
 if(d.fulfillment==='delivery'&&!String(d.area||'').trim()){
 setMessage('#orderMessage','أدخل المنطقة حتى نتمكن من توصيل طلبك.','error');
 return;
 }
-
 const redeem=getRedeem();
 d.items=items;
 d.coupon=couponChecked&&coupon?coupon.code:'';
 d.redeem_points=redeem.points;
-
 loadingOrder=true;
 $('#submitOrderButton').disabled=true;
 $('#submitOrderButton').textContent='جارٍ تسجيل الطلب...';
 setMessage('#orderMessage','جارٍ تسجيل الطلب...');
-
 try{
 await request('/api/auth/profile',{
 method:'PUT',
 headers:{'Content-Type':'application/json'},
 body:JSON.stringify({name:d.name,area:d.area,address:d.address,landmark:d.landmark})
 });
-
 const out=await request('/api/orders',{
 method:'POST',
 headers:{'Content-Type':'application/json'},
 body:JSON.stringify(d)
 });
-
 const orderId=out.orderId??out.id??'';
 const payment=d.payment_method==='services'?'خدمات':'كاش';
 const lines=items.map(i=>{
 const p=products.find(x=>Number(x.id)===Number(i.id));
 return `- ${p?p.name:'منتج'} × ${i.quantity}`;
 }).join('\n');
-
 const subtotal=out.subtotal??cartSubtotal();
 const couponDiscount=out.couponDiscount??out.coupon_discount??0;
 const pointsDiscount=out.pointsDiscount??out.points_discount??redeem.discount;
 const deliveryFee=out.deliveryFee??out.delivery_fee??getDeliveryFee(cartSubtotal());
 const total=out.total??out.grandTotal??'';
-
 const msg=
 `طلب جديد من ${config.storeName||'العاصمة ماركت'}
 رقم الطلب: ${orderId}
@@ -744,7 +717,6 @@ ${lines}
 التوصيل: ${deliveryFee} د.ل
 الإجمالي: ${total} د.ل
 ملاحظات: ${d.notes||'لا توجد'}`;
-
 cart={};
 coupon=null;
 couponChecked=false;
@@ -752,15 +724,12 @@ $('#couponCode').value='';
 $('#couponMessage').textContent='';
 $('#redeemPoints').checked=false;
 drawCart();
-
 setMessage('#orderMessage','تم تسجيل الطلب بنجاح ❤️ جارٍ فتح واتساب لإرسال التفاصيل.','success');
-
 const number=String(config.whatsapp||'').replace(/\D/g,'');
 if(number){
 const url=`https://wa.me/${number}?text=${encodeURIComponent(msg)}`;
 window.open(url,'_blank');
 }
-
 await loadCustomer();
 }catch(err){
 setMessage('#orderMessage',err.message,'error');
@@ -770,9 +739,7 @@ $('#submitOrderButton').disabled=false;
 $('#submitOrderButton').textContent='تأكيد الطلب عبر واتساب';
 }
 };
-
 init();
 </script>
-
 </body>
 </html>
