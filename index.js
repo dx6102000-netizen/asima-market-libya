@@ -1,4 +1,3 @@
-
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS",
@@ -192,6 +191,16 @@ async function ensureSchema(DB) {
     `CREATE TABLE IF NOT EXISTS store_settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
+    )`,
+
+    /* جدول إعلانات المتجر بالصور */
+    `CREATE TABLE IF NOT EXISTS store_banners (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      image_url TEXT NOT NULL,
+      image_key TEXT NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
     )`
   ];
 
@@ -212,7 +221,6 @@ async function ensureSchema(DB) {
     ["tier_silver_minimum", "1500"],
     ["tier_gold_minimum", "3000"],
 
-    /* إعدادات واجهة المتجر */
     ["store_name", "العاصمة ماركت - ليبيا"],
     ["store_logo", ""],
     ["store_cover", ""],
@@ -241,7 +249,6 @@ async function ensureSchema(DB) {
   await addColumnIfMissing(DB, "orders", "points_discount", "REAL NOT NULL DEFAULT 0");
   await addColumnIfMissing(DB, "orders", "points_redeemed", "INTEGER NOT NULL DEFAULT 0");
 
-  /* توافق جدول القسائم مع الجدول الموجود عندك */
   await addColumnIfMissing(DB, "customer_coupons", "used", "INTEGER NOT NULL DEFAULT 0");
   await addColumnIfMissing(DB, "customer_coupons", "used_at", "TEXT");
   await addColumnIfMissing(DB, "customer_coupons", "assigned_at", "TEXT");
@@ -501,7 +508,6 @@ async function reverseOrderPoints(DB, order) {
     }
   }
 }
-
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -527,6 +533,13 @@ export default {
       if (path === "/api/config" && request.method === "GET") {
         const s = await getSettings(env.DB);
 
+        const { results: banners } = await env.DB.prepare(`
+          SELECT id,image_url,sort_order
+          FROM store_banners
+          WHERE active=1
+          ORDER BY sort_order ASC,id DESC
+        `).all();
+
         const freeEnabled = s.free_delivery_enabled === "true";
         const until = s.free_delivery_until || "";
         const stillValid = !until || new Date(until).getTime() > Date.now();
@@ -538,6 +551,7 @@ export default {
           welcomeMessage: s.welcome_message || "",
           announcementText: s.announcement_text || "",
           announcementEnabled: s.announcement_enabled === "true",
+          banners: banners || [],
 
           whatsapp: whatsappNumber(env.WHATSAPP_NUMBER || "0945000537"),
           currency: env.CURRENCY || "د.ل",
@@ -949,7 +963,6 @@ export default {
           }, 400);
         }
 
-        /* حجز النقاط قبل إنشاء الطلب */
         let pointsReserved = false;
 
         if (redeemPoints > 0) {
@@ -1025,7 +1038,6 @@ export default {
           `).bind(auth.phone, orderId, -redeemPoints).run();
         }
 
-        /* تحديث استخدام الكوبون */
         if (coupon) {
           await env.DB.prepare(
             "UPDATE coupons SET used_count=used_count+1 WHERE id=?"
@@ -1069,8 +1081,7 @@ export default {
           message: "تم تسجيل طلبك. ستضاف نقاط الولاء بعد اكتمال الطلب."
         }, 201);
       }
-
-      /* رصيد النقاط وسجلها */
+            /* رصيد النقاط وسجلها */
       if (path === "/api/account/points" && request.method === "GET") {
         const auth = await getUser(request, env);
         if (!auth) return json({ error: "سجل الدخول أولاً" }, 401);
@@ -1115,6 +1126,195 @@ export default {
       if (path.startsWith("/api/admin/")) {
         if (!(await adminOK(request, env))) {
           return json({ error: "غير مصرح. تحقق من رمز الإدارة." }, 401);
+        }
+
+        /* =========================
+           إدارة إعلانات الصور
+        ========================= */
+
+        /* عرض جميع الإعلانات */
+        if (
+          path === "/api/admin/banners" &&
+          request.method === "GET"
+        ) {
+          const { results } = await env.DB.prepare(`
+            SELECT id,image_url,image_key,active,sort_order,created_at
+            FROM store_banners
+            ORDER BY sort_order ASC,id DESC
+          `).all();
+
+          return json(results || []);
+        }
+
+        /* رفع صورة إعلان جديدة */
+        if (
+          path === "/api/admin/banners" &&
+          request.method === "POST"
+        ) {
+          if (!env.IMAGES) {
+            return json({ error: "تخزين الصور R2 غير مربوط بالموقع" }, 500);
+          }
+
+          let form;
+
+          try {
+            form = await request.formData();
+          } catch {
+            return json({ error: "بيانات رفع الصورة غير صحيحة" }, 400);
+          }
+
+          const file = form.get("image") || form.get("file");
+
+          if (!file || typeof file.arrayBuffer !== "function") {
+            return json({ error: "اختر صورة للإعلان أولاً" }, 400);
+          }
+
+          if (file.size <= 0 || file.size > 5 * 1024 * 1024) {
+            return json({ error: "حجم الصورة يجب ألا يتجاوز 5 ميجابايت" }, 400);
+          }
+
+          const allowedTypes = {
+            "image/jpeg": "jpg",
+            "image/png": "png",
+            "image/webp": "webp",
+            "image/gif": "gif"
+          };
+
+          const ext = allowedTypes[file.type];
+
+          if (!ext) {
+            return json({
+              error: "الصيغ المسموحة هي JPG وPNG وWEBP وGIF فقط"
+            }, 400);
+          }
+
+          const key = `banner-${crypto.randomUUID()}.${ext}`;
+          const imageUrl = `/images/${key}`;
+
+          try {
+            await env.IMAGES.put(key, await file.arrayBuffer(), {
+              httpMetadata: {
+                contentType: file.type,
+                cacheControl: "public, max-age=31536000"
+              }
+            });
+
+            const last = await env.DB.prepare(`
+              SELECT COALESCE(MAX(sort_order),0) AS max_order
+              FROM store_banners
+            `).first();
+
+            const sortOrder = Number(last?.max_order || 0) + 1;
+
+            const result = await env.DB.prepare(`
+              INSERT INTO store_banners
+                (image_url,image_key,active,sort_order)
+              VALUES(?,?,1,?)
+            `).bind(imageUrl, key, sortOrder).run();
+
+            await logAdmin(
+              env.DB,
+              "إضافة إعلان صورة",
+              `الإعلان رقم ${result.meta.last_row_id}`
+            );
+
+            return json({
+              ok: true,
+              message: "تم رفع الإعلان بنجاح",
+              id: result.meta.last_row_id,
+              image_url: imageUrl,
+              image_key: key,
+              active: 1,
+              sort_order: sortOrder
+            }, 201);
+
+          } catch (e) {
+            try { await env.IMAGES.delete(key); } catch {}
+
+            throw e;
+          }
+        }
+
+        /* تعديل تفعيل الإعلان وترتيبه */
+        if (
+          /^\/api\/admin\/banners\/\d+$/.test(path) &&
+          request.method === "PUT"
+        ) {
+          const id = Number(path.split("/").pop());
+          const d = await body(request);
+
+          const banner = await env.DB.prepare(
+            "SELECT * FROM store_banners WHERE id=?"
+          ).bind(id).first();
+
+          if (!banner) {
+            return json({ error: "الإعلان غير موجود" }, 404);
+          }
+
+          const active = (
+            d.active === true ||
+            d.active === 1 ||
+            d.active === "1" ||
+            d.active === "true"
+          ) ? 1 : 0;
+
+          const sortOrder = Number(d.sort_order ?? banner.sort_order);
+
+          if (!Number.isInteger(sortOrder) || sortOrder < 0) {
+            return json({ error: "ترتيب الإعلان غير صحيح" }, 400);
+          }
+
+          await env.DB.prepare(`
+            UPDATE store_banners
+            SET active=?,sort_order=?
+            WHERE id=?
+          `).bind(active, sortOrder, id).run();
+
+          await logAdmin(
+            env.DB,
+            "تعديل إعلان",
+            `الإعلان ${id}، التفعيل ${active}، الترتيب ${sortOrder}`
+          );
+
+          return json({
+            ok: true,
+            message: "تم تحديث الإعلان"
+          });
+        }
+
+        /* حذف الإعلان وصورته من R2 */
+        if (
+          /^\/api\/admin\/banners\/\d+$/.test(path) &&
+          request.method === "DELETE"
+        ) {
+          const id = Number(path.split("/").pop());
+
+          const banner = await env.DB.prepare(
+            "SELECT * FROM store_banners WHERE id=?"
+          ).bind(id).first();
+
+          if (!banner) {
+            return json({ error: "الإعلان غير موجود" }, 404);
+          }
+
+          if (env.IMAGES && banner.image_key) {
+            await env.IMAGES.delete(banner.image_key);
+          }
+
+          await env.DB.prepare(
+            "DELETE FROM store_banners WHERE id=?"
+          ).bind(id).run();
+
+          await logAdmin(
+            env.DB,
+            "حذف إعلان",
+            `الإعلان رقم ${id}`
+          );
+
+          return json({
+            ok: true,
+            message: "تم حذف الإعلان والصورة"
+          });
         }
 
         /* عرض إعدادات واجهة المتجر */
@@ -1311,7 +1511,6 @@ export default {
             }, 400);
           }
 
-          /* منع إعادة إكمال طلب سبق عكس نقاطه عند الإلغاء */
           if (d.status === "مكتمل" && order.status !== "مكتمل") {
             const reversed = await env.DB.prepare(`
               SELECT id FROM point_transactions
@@ -1355,562 +1554,171 @@ export default {
 
           return json({ ok: true, earnedPoints });
         }
+                /* إنشاء جدول الإعلانات */
+        await env.DB.prepare(`
+          CREATE TABLE IF NOT EXISTS store_banners (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            image_url TEXT NOT NULL,
+            image_key TEXT NOT NULL,
+            active INTEGER NOT NULL DEFAULT 1,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+          )
+        `).run();
 
-        /* المنتجات */
-        if (path === "/api/admin/products" && request.method === "GET") {
-          const q = (url.searchParams.get("q") || "").trim();
+        /* عرض جميع الإعلانات */
+        if (path === "/api/admin/banners" && request.method === "GET") {
+          const { results } = await env.DB.prepare(`
+            SELECT * FROM store_banners
+            ORDER BY sort_order ASC,id DESC
+          `).all();
 
-          let sql = "SELECT * FROM products";
-          const args = [];
-
-          if (q) {
-            sql += " WHERE name LIKE ? OR category LIKE ? OR description LIKE ?";
-            args.push(`%${q}%`, `%${q}%`, `%${q}%`);
-          }
-
-          sql += " ORDER BY id DESC";
-
-          const { results } = await env.DB.prepare(sql).bind(...args).all();
           return json(results || []);
         }
 
-        /* إضافة منتج */
-        if (path === "/api/admin/products" && request.method === "POST") {
-          const d = await body(request);
-
-          if (!d.name || !Number.isFinite(Number(d.price)) || Number(d.price) < 0) {
-            return json({ error: "اسم المنتج والسعر مطلوبان" }, 400);
+        /* رفع إعلان جديد */
+        if (path === "/api/admin/banners" && request.method === "POST") {
+          if (!env.IMAGES) {
+            return json({ error: "تخزين الصور R2 غير مربوط" }, 500);
           }
 
-          const purchasePrice = Number(d.purchase_price || 0);
+          const form = await request.formData();
+          const file = form.get("image") || form.get("file");
 
-          if (!Number.isFinite(purchasePrice) || purchasePrice < 0) {
-            return json({ error: "سعر الشراء غير صحيح" }, 400);
+          if (!file || typeof file.arrayBuffer !== "function") {
+            return json({ error: "اختر صورة للإعلان" }, 400);
           }
 
-          const r = await env.DB.prepare(`
-            INSERT INTO products
-              (name,description,category,price,old_price,image_url,stock,
-               is_offer,is_best_seller,active,purchase_price)
-            VALUES(?,?,?,?,?,?,?,?,?,1,?)
-          `).bind(
-            d.name,
-            d.description || "",
-            d.category || "عام",
-            Number(d.price),
-            d.old_price ? Number(d.old_price) : null,
-            d.image_url || "",
-            Number(d.stock || 0),
-            d.is_offer ? 1 : 0,
-            d.is_best_seller ? 1 : 0,
-            purchasePrice
-          ).run();
+          if (file.size > 5 * 1024 * 1024) {
+            return json({ error: "حجم الصورة يجب ألا يتجاوز 5 ميجابايت" }, 400);
+          }
 
-          await logAdmin(env.DB, "إضافة منتج", d.name);
+          const allowed = {
+            "image/jpeg": "jpg",
+            "image/png": "png",
+            "image/webp": "webp",
+            "image/gif": "gif"
+          };
 
-          return json({ ok: true, id: r.meta.last_row_id }, 201);
+          const ext = allowed[file.type];
+
+          if (!ext) {
+            return json({
+              error: "الصيغ المسموحة: JPG و PNG و WEBP و GIF"
+            }, 400);
+          }
+
+          const key = `banner-${crypto.randomUUID()}.${ext}`;
+
+          await env.IMAGES.put(key, await file.arrayBuffer(), {
+            httpMetadata: { contentType: file.type }
+          });
+
+          try {
+            const sortOrder = Number(form.get("sort_order") || 0);
+
+            const result = await env.DB.prepare(`
+              INSERT INTO store_banners
+                (image_url,image_key,active,sort_order)
+              VALUES(?,?,1,?)
+            `).bind(
+              `/images/${key}`,
+              key,
+              Number.isFinite(sortOrder) ? sortOrder : 0
+            ).run();
+
+            await logAdmin(
+              env.DB,
+              "إضافة إعلان",
+              `الإعلان رقم ${result.meta.last_row_id}`
+            );
+
+            return json({
+              ok: true,
+              id: result.meta.last_row_id,
+              image_url: `/images/${key}`,
+              message: "تم رفع الإعلان بنجاح"
+            }, 201);
+
+          } catch (e) {
+            await env.IMAGES.delete(key);
+            throw e;
+          }
         }
 
-        /* تعديل منتج */
-        if (
-          /^\/api\/admin\/products\/\d+$/.test(path) &&
-          request.method === "PUT"
-        ) {
+        /* تعديل حالة الإعلان وترتيبه */
+        if (/^\/api\/admin\/banners\/\d+$/.test(path) && request.method === "PUT") {
           const id = Number(path.split("/").pop());
           const d = await body(request);
 
-          if (!d.name || !Number.isFinite(Number(d.price)) || Number(d.price) < 0) {
-            return json({ error: "اسم المنتج والسعر مطلوبان" }, 400);
+          const current = await env.DB.prepare(
+            "SELECT * FROM store_banners WHERE id=?"
+          ).bind(id).first();
+
+          if (!current) {
+            return json({ error: "الإعلان غير موجود" }, 404);
           }
 
-          const purchasePrice = Number(d.purchase_price || 0);
+          const active =
+            d.active === false || d.active === 0 || d.active === "0"
+              ? 0
+              : 1;
 
-          if (!Number.isFinite(purchasePrice) || purchasePrice < 0) {
-            return json({ error: "سعر الشراء غير صحيح" }, 400);
+          const sortOrder = Number(
+            d.sort_order ?? d.sortOrder ?? current.sort_order
+          );
+
+          if (!Number.isFinite(sortOrder)) {
+            return json({ error: "ترتيب الإعلان غير صحيح" }, 400);
           }
 
           await env.DB.prepare(`
-            UPDATE products SET
-              name=?,description=?,category=?,price=?,old_price=?,
-              image_url=?,stock=?,is_offer=?,is_best_seller=?,active=?,
-              purchase_price=?
+            UPDATE store_banners
+            SET active=?,sort_order=?
             WHERE id=?
-          `).bind(
-            d.name,
-            d.description || "",
-            d.category || "عام",
-            Number(d.price),
-            d.old_price ? Number(d.old_price) : null,
-            d.image_url || "",
-            Number(d.stock || 0),
-            d.is_offer ? 1 : 0,
-            d.is_best_seller ? 1 : 0,
-            d.active === false ? 0 : 1,
-            purchasePrice,
-            id
-          ).run();
+          `).bind(active, sortOrder, id).run();
 
-          await logAdmin(env.DB, "تعديل منتج", `رقم ${id} - ${d.name}`);
+          await logAdmin(
+            env.DB,
+            "تعديل إعلان",
+            `الإعلان ${id}، الحالة ${active}، الترتيب ${sortOrder}`
+          );
 
           return json({
             ok: true,
-            message: "تم تعديل الصنف بنجاح",
-            id
+            message: "تم تحديث الإعلان"
           });
         }
 
-        /* إخفاء منتج */
-        if (
-          /^\/api\/admin\/products\/\d+$/.test(path) &&
-          request.method === "DELETE"
-        ) {
+        /* حذف الإعلان وصورته */
+        if (/^\/api\/admin\/banners\/\d+$/.test(path) && request.method === "DELETE") {
           const id = Number(path.split("/").pop());
+
+          const banner = await env.DB.prepare(
+            "SELECT * FROM store_banners WHERE id=?"
+          ).bind(id).first();
+
+          if (!banner) {
+            return json({ error: "الإعلان غير موجود" }, 404);
+          }
+
+          if (env.IMAGES && banner.image_key) {
+            await env.IMAGES.delete(banner.image_key);
+          }
 
           await env.DB.prepare(
-            "UPDATE products SET active=0 WHERE id=?"
+            "DELETE FROM store_banners WHERE id=?"
           ).bind(id).run();
 
-          await logAdmin(env.DB, "إخفاء منتج", `رقم ${id}`);
-
-          return json({ ok: true, message: "تم إخفاء الصنف" });
-        }
-
-        /* العملاء مع التصنيف التلقائي */
-        if (path === "/api/admin/customers" && request.method === "GET") {
-          const { results } = await env.DB.prepare(`
-            SELECT
-              a.phone,
-              a.name,
-              a.area,
-              a.address,
-              a.landmark,
-              a.points,
-              a.created_at,
-
-              (
-                SELECT COUNT(*)
-                FROM orders o
-                WHERE o.phone=a.phone
-                  AND o.status='مكتمل'
-                  AND o.deleted_at IS NULL
-              ) AS orders_count,
-
-              (
-                SELECT COALESCE(SUM(
-                  o.subtotal -
-                  COALESCE(o.coupon_discount,0) -
-                  COALESCE(o.points_discount,0)
-                ),0)
-                FROM orders o
-                WHERE o.phone=a.phone
-                  AND o.status='مكتمل'
-                  AND o.deleted_at IS NULL
-              ) AS total_spent
-
-            FROM customer_accounts a
-            ORDER BY a.created_at DESC
-          `).all();
-
-          const settings = await getSettings(env.DB);
-          const bronze = Number(settings.tier_bronze_minimum || 500);
-          const silver = Number(settings.tier_silver_minimum || 1500);
-          const gold = Number(settings.tier_gold_minimum || 3000);
-
-          return json((results || []).map(c => {
-            const spent = Number(c.total_spent || 0);
-            let tier = "عادي";
-
-            if (spent >= gold) tier = "ذهبي";
-            else if (spent >= silver) tier = "فضي";
-            else if (spent >= bronze) tier = "برونزي";
-
-            return { ...c, tier };
-          }));
-        }
-
-        /* منح أو خصم نقاط يدوياً */
-        if (
-          /^\/api\/admin\/customers\/[^/]+\/points$/.test(path) &&
-          request.method === "POST"
-        ) {
-          const phone = decodeURIComponent(path.split("/")[4] || "");
-          const d = await body(request);
-          const points = Number(d.points);
-
-          if (
-            !Number.isInteger(points) ||
-            points === 0 ||
-            Math.abs(points) > 1000000
-          ) {
-            return json({ error: "أدخل عدد نقاط صحيحاً" }, 400);
-          }
-
-          const result = await env.DB.prepare(`
-            UPDATE customer_accounts
-            SET points=points+?
-            WHERE phone=? AND points+?>=0
-          `).bind(points, phone, points).run();
-
-          if (!result.meta || result.meta.changes !== 1) {
-            const customer = await env.DB.prepare(
-              "SELECT phone FROM customer_accounts WHERE phone=?"
-            ).bind(phone).first();
-
-            if (!customer) return json({ error: "العميل غير موجود" }, 404);
-            return json({ error: "لا يمكن أن يصبح رصيد النقاط سالباً" }, 400);
-          }
-
-          await env.DB.prepare(`
-            INSERT INTO point_transactions
-              (phone,points,description)
-            VALUES(?,?,?)
-          `).bind(phone, points, d.description || "تعديل نقاط من الإدارة").run();
-
-          await logAdmin(env.DB, "تعديل نقاط عميل", `${phone}: ${points}`);
-
-          return json({ ok: true, message: "تم تحديث نقاط العميل" });
-        }
-
-        /* تخصيص كوبون لعميل */
-        if (
-          /^\/api\/admin\/customers\/[^/]+\/coupons$/.test(path) &&
-          request.method === "POST"
-        ) {
-          const phone = decodeURIComponent(path.split("/")[4] || "");
-          const d = await body(request);
-
-          const customer = await env.DB.prepare(
-            "SELECT phone FROM customer_accounts WHERE phone=?"
-          ).bind(phone).first();
-
-          if (!customer) return json({ error: "العميل غير موجود" }, 404);
-
-          const coupon = await env.DB.prepare(
-            "SELECT id FROM coupons WHERE code=? AND active=1"
-          ).bind(String(d.code || "").trim().toUpperCase()).first();
-
-          if (!coupon) {
-            return json({ error: "الكوبون غير موجود أو غير فعال" }, 404);
-          }
-
-          await env.DB.prepare(`
-            INSERT INTO customer_coupons
-              (phone,coupon_id,used,assigned_at)
-            VALUES(?,?,0,CURRENT_TIMESTAMP)
-          `).bind(phone, coupon.id).run();
-
-          await logAdmin(env.DB, "منح كوبون", `${phone}: ${d.code}`);
-
-          return json({
-            ok: true,
-            message: "تم تخصيص الكوبون للعميل"
-          });
-        }
-
-        /* إعادة تعيين كلمة سر عميل */
-        if (
-          /^\/api\/admin\/customers\/[^/]+\/password$/.test(path) &&
-          request.method === "PUT"
-        ) {
-          const phone = decodeURIComponent(path.split("/")[4] || "");
-          const d = await body(request);
-          const password = String(d.password || "");
-
-          if (!phone || password.length < 6) {
-            return json({
-              error: "أدخل رقم العميل وكلمة سر من 6 أحرف على الأقل"
-            }, 400);
-          }
-
-          const hashed = await passwordHash(password);
-
-          const result = await env.DB.prepare(`
-            UPDATE customer_accounts
-            SET password_hash=?,password_salt=?
-            WHERE phone=?
-          `).bind(hashed.hash, hashed.salt, phone).run();
-
-          if (!result.meta || result.meta.changes === 0) {
-            return json({ error: "العميل غير موجود" }, 404);
-          }
-
-          await logAdmin(env.DB, "تغيير كلمة سر عميل", phone);
-
-          return json({ ok: true, message: "تم تغيير كلمة سر العميل" });
-        }
-
-        /* إعدادات الإدارة */
-        if (path === "/api/admin/settings" && request.method === "GET") {
-          return json(await getSettings(env.DB));
-        }
-
-        /* تعديل حدود تصنيف العملاء */
-        if (
-          path === "/api/admin/settings/tiers" &&
-          request.method === "PUT"
-        ) {
-          const d = await body(request);
-
-          const bronze = Number(d.bronze);
-          const silver = Number(d.silver);
-          const gold = Number(d.gold);
-
-          if (
-            !Number.isFinite(bronze) ||
-            !Number.isFinite(silver) ||
-            !Number.isFinite(gold) ||
-            bronze < 0 ||
-            silver <= bronze ||
-            gold <= silver
-          ) {
-            return json({
-              error: "الحدود غير صحيحة. يجب أن يكون البرونزي أقل من الفضي، والفضي أقل من الذهبي."
-            }, 400);
-          }
-
-          await setSetting(env.DB, "tier_bronze_minimum", bronze);
-          await setSetting(env.DB, "tier_silver_minimum", silver);
-          await setSetting(env.DB, "tier_gold_minimum", gold);
-
           await logAdmin(
             env.DB,
-            "تعديل تصنيف العملاء",
-            `برونزي ${bronze}، فضي ${silver}، ذهبي ${gold}`
+            "حذف إعلان",
+            `الإعلان رقم ${id}`
           );
 
           return json({
             ok: true,
-            message: "تم حفظ حدود تصنيف العملاء"
+            message: "تم حذف الإعلان والصورة"
           });
         }
-
-        /* ضبط التوصيل المجاني */
-        if (
-          path === "/api/admin/settings/free-delivery" &&
-          request.method === "PUT"
-        ) {
-          const d = await body(request);
-          const enabled = !!d.enabled;
-          const minimum = Number(d.minimum);
-
-          if (!Number.isFinite(minimum) || minimum < 0) {
-            return json({ error: "الحد الأدنى غير صحيح" }, 400);
-          }
-
-          let until = "";
-
-          if (enabled) {
-            if (d.until) {
-              const date = new Date(d.until);
-
-              if (!Number.isFinite(date.getTime()) || date.getTime() <= Date.now()) {
-                return json({
-                  error: "تاريخ انتهاء التوصيل المجاني يجب أن يكون في المستقبل"
-                }, 400);
-              }
-
-              until = date.toISOString();
-
-            } else if (Number(d.duration_minutes) > 0) {
-              until = new Date(
-                Date.now() + Number(d.duration_minutes) * 60000
-              ).toISOString();
-
-            } else {
-              return json({
-                error: "حدد مدة التوصيل المجاني أو تاريخ انتهائه"
-              }, 400);
-            }
-          }
-
-          await setSetting(env.DB, "free_delivery_enabled", enabled ? "true" : "false");
-          await setSetting(env.DB, "free_delivery_until", until);
-          await setSetting(env.DB, "free_delivery_minimum", minimum);
-
-          await logAdmin(
-            env.DB,
-            "إعداد التوصيل المجاني",
-            `${enabled} حتى ${until}`
-          );
-
-          return json({
-            ok: true,
-            message: "تم حفظ إعدادات التوصيل المجاني"
-          });
-        }
-
-        /* ضبط رسوم التوصيل وتكلفته */
-        if (
-          path === "/api/admin/settings/delivery" &&
-          request.method === "PUT"
-        ) {
-          const d = await body(request);
-          const fee = Number(d.delivery_fee);
-          const cost = Number(d.actual_delivery_cost);
-
-          if (
-            !Number.isFinite(fee) || fee < 0 ||
-            !Number.isFinite(cost) || cost < 0
-          ) {
-            return json({ error: "أدخل رسوم وتكلفة توصيل صحيحة" }, 400);
-          }
-
-          await setSetting(env.DB, "delivery_fee", fee);
-          await setSetting(env.DB, "actual_delivery_cost", cost);
-
-          await logAdmin(
-            env.DB,
-            "تعديل رسوم التوصيل",
-            `رسوم العميل ${fee}، تكلفة المتجر ${cost}`
-          );
-
-          return json({ ok: true });
-        }
-
-        /* إنشاء كوبون */
-        if (
-          path === "/api/admin/coupons" &&
-          request.method === "POST"
-        ) {
-          const d = await body(request);
-          const code = String(d.code || "").trim().toUpperCase();
-          const value = Number(d.discount_value);
-
-          if (!code || !Number.isFinite(value) || value <= 0) {
-            return json({ error: "رمز الكوبون وقيمة الخصم مطلوبان" }, 400);
-          }
-
-          if (d.discount_type === "percent" && value > 100) {
-            return json({ error: "النسبة لا يمكن أن تتجاوز 100%" }, 400);
-          }
-
-          const minSubtotal = Number(d.min_subtotal || 0);
-          const maxDiscount = Number(d.max_discount || 0);
-          const usageLimit = Number(d.usage_limit || 0);
-
-          if (
-            !Number.isFinite(minSubtotal) || minSubtotal < 0 ||
-            !Number.isFinite(maxDiscount) || maxDiscount < 0 ||
-            !Number.isInteger(usageLimit) || usageLimit < 0
-          ) {
-            return json({ error: "بيانات حدود الكوبون غير صحيحة" }, 400);
-          }
-
-          await env.DB.prepare(`
-            INSERT INTO coupons
-              (code,discount_type,discount_value,min_subtotal,max_discount,
-               usage_limit,active,expires_at)
-            VALUES(?,?,?,?,?,?,1,?)
-          `).bind(
-            code,
-            d.discount_type === "percent" ? "percent" : "fixed",
-            value,
-            minSubtotal,
-            maxDiscount,
-            usageLimit,
-            d.expires_at || null
-          ).run();
-
-          await logAdmin(env.DB, "إنشاء كوبون", code);
-
-          return json({ ok: true }, 201);
-        }
-
-        if (
-          path === "/api/admin/coupons" &&
-          request.method === "GET"
-        ) {
-          const { results } = await env.DB.prepare(
-            "SELECT * FROM coupons ORDER BY id DESC"
-          ).all();
-
-          return json(results || []);
-        }
-
-        /* التقارير */
-        if (
-          path === "/api/admin/reports" &&
-          request.method === "GET"
-        ) {
-          const from = url.searchParams.get("from") || "2000-01-01";
-          const to = url.searchParams.get("to") || "2100-01-01";
-
-          const report = await env.DB.prepare(`
-            SELECT
-              COUNT(*) AS orders_count,
-              COALESCE(SUM(total),0) AS sales,
-              COALESCE(SUM(product_cost),0) AS product_cost,
-              COALESCE(SUM(actual_delivery_cost),0) AS delivery_cost,
-              COALESCE(SUM(coupon_discount+points_discount),0) AS discounts,
-              COALESCE(SUM(profit),0) AS profit
-            FROM orders
-            WHERE status='مكتمل'
-              AND deleted_at IS NULL
-              AND date(created_at)>=date(?)
-              AND date(created_at)<=date(?)
-          `).bind(from, to).first();
-
-          return json(report || {});
-        }
-
-        /* سجل الإدارة */
-        if (
-          path === "/api/admin/logs" &&
-          request.method === "GET"
-        ) {
-          const { results } = await env.DB.prepare(`
-            SELECT * FROM admin_logs
-            ORDER BY id DESC LIMIT 300
-          `).all();
-
-          return json(results || []);
-        }
-
-        /* إحصائيات */
-        if (
-          path === "/api/admin/stats" &&
-          request.method === "GET"
-        ) {
-          const [orders, sales, products] = await Promise.all([
-            env.DB.prepare(`
-              SELECT COUNT(*) AS n
-              FROM orders
-              WHERE deleted_at IS NULL
-            `).first(),
-
-            env.DB.prepare(`
-              SELECT COALESCE(SUM(total),0) AS n
-              FROM orders
-              WHERE status!='ملغي'
-                AND deleted_at IS NULL
-            `).first(),
-
-            env.DB.prepare(`
-              SELECT COUNT(*) AS n
-              FROM products
-              WHERE active=1
-            `).first()
-          ]);
-
-          return json({
-            orders: orders?.n || 0,
-            sales: sales?.n || 0,
-            products: products?.n || 0
-          });
-        }
-      }
-
-      if (env.ASSETS) {
-        return env.ASSETS.fetch(request);
-      }
-
-      return json({ error: "المسار غير موجود" }, 404);
-
-    } catch (e) {
-      return json({
-        error: "حدث خطأ في الخادم",
-        detail: String(e?.message || e)
-      }, 500);
-    }
-  }
-};
+        
