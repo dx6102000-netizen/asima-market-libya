@@ -508,6 +508,7 @@ async function reverseOrderPoints(DB, order) {
     }
   }
 }
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -1081,7 +1082,8 @@ export default {
           message: "تم تسجيل طلبك. ستضاف نقاط الولاء بعد اكتمال الطلب."
         }, 201);
       }
-            /* رصيد النقاط وسجلها */
+
+      /* رصيد النقاط وسجلها */
       if (path === "/api/account/points" && request.method === "GET") {
         const auth = await getUser(request, env);
         if (!auth) return json({ error: "سجل الدخول أولاً" }, 401);
@@ -1128,15 +1130,8 @@ export default {
           return json({ error: "غير مصرح. تحقق من رمز الإدارة." }, 401);
         }
 
-        /* =========================
-           إدارة إعلانات الصور
-        ========================= */
-
         /* عرض جميع الإعلانات */
-        if (
-          path === "/api/admin/banners" &&
-          request.method === "GET"
-        ) {
+        if (path === "/api/admin/banners" && request.method === "GET") {
           const { results } = await env.DB.prepare(`
             SELECT id,image_url,image_key,active,sort_order,created_at
             FROM store_banners
@@ -1147,16 +1142,12 @@ export default {
         }
 
         /* رفع صورة إعلان جديدة */
-        if (
-          path === "/api/admin/banners" &&
-          request.method === "POST"
-        ) {
+        if (path === "/api/admin/banners" && request.method === "POST") {
           if (!env.IMAGES) {
             return json({ error: "تخزين الصور R2 غير مربوط بالموقع" }, 500);
           }
 
           let form;
-
           try {
             form = await request.formData();
           } catch {
@@ -1204,13 +1195,19 @@ export default {
               FROM store_banners
             `).first();
 
-            const sortOrder = Number(last?.max_order || 0) + 1;
+            const sortOrder = form.get("sort_order") !== null
+              ? Number(form.get("sort_order"))
+              : Number(last?.max_order || 0) + 1;
+
+            const finalOrder = Number.isInteger(sortOrder) && sortOrder >= 0
+              ? sortOrder
+              : Number(last?.max_order || 0) + 1;
 
             const result = await env.DB.prepare(`
               INSERT INTO store_banners
                 (image_url,image_key,active,sort_order)
               VALUES(?,?,1,?)
-            `).bind(imageUrl, key, sortOrder).run();
+            `).bind(imageUrl, key, finalOrder).run();
 
             await logAdmin(
               env.DB,
@@ -1225,21 +1222,16 @@ export default {
               image_url: imageUrl,
               image_key: key,
               active: 1,
-              sort_order: sortOrder
+              sort_order: finalOrder
             }, 201);
-
           } catch (e) {
             try { await env.IMAGES.delete(key); } catch {}
-
             throw e;
           }
         }
 
         /* تعديل تفعيل الإعلان وترتيبه */
-        if (
-          /^\/api\/admin\/banners\/\d+$/.test(path) &&
-          request.method === "PUT"
-        ) {
+        if (/^\/api\/admin\/banners\/\d+$/.test(path) && request.method === "PUT") {
           const id = Number(path.split("/").pop());
           const d = await body(request);
 
@@ -1258,7 +1250,7 @@ export default {
             d.active === "true"
           ) ? 1 : 0;
 
-          const sortOrder = Number(d.sort_order ?? banner.sort_order);
+          const sortOrder = Number(d.sort_order ?? d.sortOrder ?? banner.sort_order);
 
           if (!Number.isInteger(sortOrder) || sortOrder < 0) {
             return json({ error: "ترتيب الإعلان غير صحيح" }, 400);
@@ -1283,10 +1275,7 @@ export default {
         }
 
         /* حذف الإعلان وصورته من R2 */
-        if (
-          /^\/api\/admin\/banners\/\d+$/.test(path) &&
-          request.method === "DELETE"
-        ) {
+        if (/^\/api\/admin\/banners\/\d+$/.test(path) && request.method === "DELETE") {
           const id = Number(path.split("/").pop());
 
           const banner = await env.DB.prepare(
@@ -1318,10 +1307,7 @@ export default {
         }
 
         /* عرض إعدادات واجهة المتجر */
-        if (
-          path === "/api/admin/settings/storefront" &&
-          request.method === "GET"
-        ) {
+        if (path === "/api/admin/settings/storefront" && request.method === "GET") {
           const s = await getSettings(env.DB);
 
           return json({
@@ -1335,37 +1321,16 @@ export default {
         }
 
         /* حفظ إعدادات واجهة المتجر */
-        if (
-          path === "/api/admin/settings/storefront" &&
-          request.method === "PUT"
-        ) {
+        if (path === "/api/admin/settings/storefront" && request.method === "PUT") {
           const d = await body(request);
 
-          const storeName = String(
-            d.store_name ?? d.storeName ?? ""
-          ).trim();
+          const storeName = String(d.store_name ?? d.storeName ?? "").trim();
+          const storeLogo = String(d.store_logo ?? d.storeLogo ?? "").trim();
+          const storeCover = String(d.store_cover ?? d.storeCover ?? "").trim();
+          const welcomeMessage = String(d.welcome_message ?? d.welcomeMessage ?? "").trim();
+          const announcementText = String(d.announcement_text ?? d.announcementText ?? "").trim();
 
-          const storeLogo = String(
-            d.store_logo ?? d.storeLogo ?? ""
-          ).trim();
-
-          const storeCover = String(
-            d.store_cover ?? d.storeCover ?? ""
-          ).trim();
-
-          const welcomeMessage = String(
-            d.welcome_message ?? d.welcomeMessage ?? ""
-          ).trim();
-
-          const announcementText = String(
-            d.announcement_text ?? d.announcementText ?? ""
-          ).trim();
-
-          const announcementValue =
-            d.announcement_enabled ??
-            d.announcementEnabled ??
-            false;
-
+          const announcementValue = d.announcement_enabled ?? d.announcementEnabled ?? false;
           const announcementEnabled =
             announcementValue === true ||
             announcementValue === 1 ||
@@ -1435,10 +1400,7 @@ export default {
         }
 
         /* حذف الطلب حذفاً ناعماً */
-        if (
-          /^\/api\/admin\/orders\/\d+$/.test(path) &&
-          request.method === "DELETE"
-        ) {
+        if (/^\/api\/admin\/orders\/\d+$/.test(path) && request.method === "DELETE") {
           const id = Number(path.split("/").pop());
 
           const result = await env.DB.prepare(`
@@ -1460,10 +1422,7 @@ export default {
         }
 
         /* استرجاع الطلب */
-        if (
-          /^\/api\/admin\/orders\/\d+\/restore$/.test(path) &&
-          request.method === "POST"
-        ) {
+        if (/^\/api\/admin\/orders\/\d+\/restore$/.test(path) && request.method === "POST") {
           const id = Number(path.split("/")[4]);
 
           const result = await env.DB.prepare(
@@ -1480,10 +1439,7 @@ export default {
         }
 
         /* تحديث حالة الطلب */
-        if (
-          /^\/api\/admin\/orders\/\d+$/.test(path) &&
-          request.method === "PUT"
-        ) {
+        if (/^\/api\/admin\/orders\/\d+$/.test(path) && request.method === "PUT") {
           const id = Number(path.split("/").pop());
           const d = await body(request);
 
@@ -1554,171 +1510,13 @@ export default {
 
           return json({ ok: true, earnedPoints });
         }
-                /* إنشاء جدول الإعلانات */
-        await env.DB.prepare(`
-          CREATE TABLE IF NOT EXISTS store_banners (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            image_url TEXT NOT NULL,
-            image_key TEXT NOT NULL,
-            active INTEGER NOT NULL DEFAULT 1,
-            sort_order INTEGER NOT NULL DEFAULT 0,
-            created_at TEXT DEFAULT CURRENT_TIMESTAMP
-          )
-        `).run();
 
-        /* عرض جميع الإعلانات */
-        if (path === "/api/admin/banners" && request.method === "GET") {
-          const { results } = await env.DB.prepare(`
-            SELECT * FROM store_banners
-            ORDER BY sort_order ASC,id DESC
-          `).all();
+        return json({ error: "مسار الإدارة غير موجود" }, 404);
+      }
 
-          return json(results || []);
-        }
-
-        /* رفع إعلان جديد */
-        if (path === "/api/admin/banners" && request.method === "POST") {
-          if (!env.IMAGES) {
-            return json({ error: "تخزين الصور R2 غير مربوط" }, 500);
-          }
-
-          const form = await request.formData();
-          const file = form.get("image") || form.get("file");
-
-          if (!file || typeof file.arrayBuffer !== "function") {
-            return json({ error: "اختر صورة للإعلان" }, 400);
-          }
-
-          if (file.size > 5 * 1024 * 1024) {
-            return json({ error: "حجم الصورة يجب ألا يتجاوز 5 ميجابايت" }, 400);
-          }
-
-          const allowed = {
-            "image/jpeg": "jpg",
-            "image/png": "png",
-            "image/webp": "webp",
-            "image/gif": "gif"
-          };
-
-          const ext = allowed[file.type];
-
-          if (!ext) {
-            return json({
-              error: "الصيغ المسموحة: JPG و PNG و WEBP و GIF"
-            }, 400);
-          }
-
-          const key = `banner-${crypto.randomUUID()}.${ext}`;
-
-          await env.IMAGES.put(key, await file.arrayBuffer(), {
-            httpMetadata: { contentType: file.type }
-          });
-
-          try {
-            const sortOrder = Number(form.get("sort_order") || 0);
-
-            const result = await env.DB.prepare(`
-              INSERT INTO store_banners
-                (image_url,image_key,active,sort_order)
-              VALUES(?,?,1,?)
-            `).bind(
-              `/images/${key}`,
-              key,
-              Number.isFinite(sortOrder) ? sortOrder : 0
-            ).run();
-
-            await logAdmin(
-              env.DB,
-              "إضافة إعلان",
-              `الإعلان رقم ${result.meta.last_row_id}`
-            );
-
-            return json({
-              ok: true,
-              id: result.meta.last_row_id,
-              image_url: `/images/${key}`,
-              message: "تم رفع الإعلان بنجاح"
-            }, 201);
-
-          } catch (e) {
-            await env.IMAGES.delete(key);
-            throw e;
-          }
-        }
-
-        /* تعديل حالة الإعلان وترتيبه */
-        if (/^\/api\/admin\/banners\/\d+$/.test(path) && request.method === "PUT") {
-          const id = Number(path.split("/").pop());
-          const d = await body(request);
-
-          const current = await env.DB.prepare(
-            "SELECT * FROM store_banners WHERE id=?"
-          ).bind(id).first();
-
-          if (!current) {
-            return json({ error: "الإعلان غير موجود" }, 404);
-          }
-
-          const active =
-            d.active === false || d.active === 0 || d.active === "0"
-              ? 0
-              : 1;
-
-          const sortOrder = Number(
-            d.sort_order ?? d.sortOrder ?? current.sort_order
-          );
-
-          if (!Number.isFinite(sortOrder)) {
-            return json({ error: "ترتيب الإعلان غير صحيح" }, 400);
-          }
-
-          await env.DB.prepare(`
-            UPDATE store_banners
-            SET active=?,sort_order=?
-            WHERE id=?
-          `).bind(active, sortOrder, id).run();
-
-          await logAdmin(
-            env.DB,
-            "تعديل إعلان",
-            `الإعلان ${id}، الحالة ${active}، الترتيب ${sortOrder}`
-          );
-
-          return json({
-            ok: true,
-            message: "تم تحديث الإعلان"
-          });
-        }
-
-        /* حذف الإعلان وصورته */
-        if (/^\/api\/admin\/banners\/\d+$/.test(path) && request.method === "DELETE") {
-          const id = Number(path.split("/").pop());
-
-          const banner = await env.DB.prepare(
-            "SELECT * FROM store_banners WHERE id=?"
-          ).bind(id).first();
-
-          if (!banner) {
-            return json({ error: "الإعلان غير موجود" }, 404);
-          }
-
-          if (env.IMAGES && banner.image_key) {
-            await env.IMAGES.delete(banner.image_key);
-          }
-
-          await env.DB.prepare(
-            "DELETE FROM store_banners WHERE id=?"
-          ).bind(id).run();
-
-          await logAdmin(
-            env.DB,
-            "حذف إعلان",
-            `الإعلان رقم ${id}`
-          );
-
-          return json({
-            ok: true,
-            message: "تم حذف الإعلان والصورة"
-          });
-        }
-        
+      return json({ error: "المسار غير موجود" }, 404);
+    } catch (e) {
+      return json({ error: e?.message || "حدث خطأ غير متوقع في الخادم" }, 500);
+    }
+  }
+};
