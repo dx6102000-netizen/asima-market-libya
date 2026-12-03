@@ -34,16 +34,26 @@ const unb64 = s => Uint8Array.from(
 
 async function passwordHash(password, salt) {
   const key = await crypto.subtle.importKey(
-    "raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
   );
+
   const actualSalt = salt || crypto.getRandomValues(new Uint8Array(16));
+
   const bits = await crypto.subtle.deriveBits({
     name: "PBKDF2",
     salt: actualSalt,
     iterations: 100000,
     hash: "SHA-256"
   }, key, 256);
-  return { salt: b64(actualSalt), hash: b64(bits) };
+
+  return {
+    salt: b64(actualSalt),
+    hash: b64(bits)
+  };
 }
 
 async function createToken(phone, env) {
@@ -53,12 +63,17 @@ async function createToken(phone, env) {
   })));
 
   const key = await crypto.subtle.importKey(
-    "raw", new TextEncoder().encode(env.AUTH_SECRET),
-    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+    "raw",
+    new TextEncoder().encode(env.AUTH_SECRET),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
   );
 
   const signature = await crypto.subtle.sign(
-    "HMAC", key, new TextEncoder().encode(payload)
+    "HMAC",
+    key,
+    new TextEncoder().encode(payload)
   );
 
   return payload + "." + b64(signature);
@@ -67,23 +82,35 @@ async function createToken(phone, env) {
 async function getUser(req, env) {
   try {
     const token = req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "");
+
     if (!token || !env.AUTH_SECRET) return null;
 
     const [payload, signature] = token.split(".");
     if (!payload || !signature) return null;
 
     const key = await crypto.subtle.importKey(
-      "raw", new TextEncoder().encode(env.AUTH_SECRET),
-      { name: "HMAC", hash: "SHA-256" }, false, ["verify"]
+      "raw",
+      new TextEncoder().encode(env.AUTH_SECRET),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["verify"]
     );
 
     const valid = await crypto.subtle.verify(
-      "HMAC", key, unb64(signature), new TextEncoder().encode(payload)
+      "HMAC",
+      key,
+      unb64(signature),
+      new TextEncoder().encode(payload)
     );
+
     if (!valid) return null;
 
-    const data = JSON.parse(new TextDecoder().decode(unb64(payload)));
+    const data = JSON.parse(
+      new TextDecoder().decode(unb64(payload))
+    );
+
     if (data.exp < Date.now() / 1000) return null;
+
     return data;
   } catch {
     return null;
@@ -91,9 +118,93 @@ async function getUser(req, env) {
 }
 
 async function adminOK(req, env) {
-  const token = req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ||
+  const token =
+    req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ||
     new URL(req.url).searchParams.get("token");
+
   return !!env.ADMIN_TOKEN && token === env.ADMIN_TOKEN;
+}
+
+/* تجهيز قاعدة البيانات دون حذف البيانات القديمة */
+async function ensureSchema(DB) {
+  const statements = [
+    `CREATE TABLE IF NOT EXISTS customer_accounts (
+      phone TEXT PRIMARY KEY,
+      password_hash TEXT NOT NULL,
+      password_salt TEXT NOT NULL,
+      name TEXT NOT NULL DEFAULT 'عميل',
+      area TEXT DEFAULT '',
+      address TEXT DEFAULT '',
+      landmark TEXT DEFAULT '',
+      points INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS coupons (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT NOT NULL UNIQUE,
+      discount_type TEXT NOT NULL DEFAULT 'fixed',
+      discount_value REAL NOT NULL DEFAULT 0,
+      min_subtotal REAL DEFAULT 0,
+      max_discount REAL DEFAULT 0,
+      usage_limit INTEGER DEFAULT 0,
+      used_count INTEGER DEFAULT 0,
+      active INTEGER DEFAULT 1,
+      expires_at TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS point_transactions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      phone TEXT NOT NULL,
+      order_id INTEGER,
+      points INTEGER NOT NULL DEFAULT 0,
+      description TEXT DEFAULT '',
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS order_extras (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL,
+      coupon_code TEXT DEFAULT '',
+      discount REAL DEFAULT 0,
+      earned_points INTEGER DEFAULT 0
+    )`
+  ];
+
+  for (const sql of statements) {
+    await DB.prepare(sql).run();
+  }
+
+  const columns = await DB.prepare("PRAGMA table_info(orders)").all();
+  const names = (columns.results || []).map(c => c.name);
+
+  if (!names.includes("payment_method")) {
+    await DB.prepare(
+      "ALTER TABLE orders ADD COLUMN payment_method TEXT DEFAULT 'cash'"
+    ).run();
+  }
+
+  const productColumns = await DB.prepare("PRAGMA table_info(products)").all();
+  const productNames = (productColumns.results || []).map(c => c.name);
+
+  if (!productNames.includes("active")) {
+    await DB.prepare(
+      "ALTER TABLE products ADD COLUMN active INTEGER NOT NULL DEFAULT 1"
+    ).run();
+  }
+
+  if (!productNames.includes("image_url")) {
+    await DB.prepare(
+      "ALTER TABLE products ADD COLUMN image_url TEXT DEFAULT ''"
+    ).run();
+  }
+
+  if (!productNames.includes("stock")) {
+    await DB.prepare(
+      "ALTER TABLE products ADD COLUMN stock INTEGER NOT NULL DEFAULT 0"
+    ).run();
+  }
 }
 
 async function couponCheck(env, code, subtotal) {
@@ -104,22 +215,59 @@ async function couponCheck(env, code, subtotal) {
   ).bind(String(code).trim().toUpperCase()).first();
 
   if (!c) throw new Error("كوبون الخصم غير صحيح");
-  if (c.expires_at && new Date(c.expires_at).getTime() < Date.now())
+
+  if (c.expires_at && new Date(c.expires_at).getTime() < Date.now()) {
     throw new Error("انتهت صلاحية الكوبون");
-  if (c.usage_limit > 0 && c.used_count >= c.usage_limit)
+  }
+
+  if (c.usage_limit > 0 && c.used_count >= c.usage_limit) {
     throw new Error("تم استنفاد استخدام الكوبون");
-  if (subtotal < Number(c.min_subtotal || 0))
+  }
+
+  if (subtotal < Number(c.min_subtotal || 0)) {
     throw new Error("قيمة الطلب أقل من الحد المطلوب للكوبون");
+  }
 
   let discount = c.discount_type === "percent"
     ? subtotal * Number(c.discount_value) / 100
     : Number(c.discount_value);
 
-  if (c.max_discount > 0)
+  if (c.max_discount > 0) {
     discount = Math.min(discount, Number(c.max_discount));
+  }
 
   discount = Math.min(subtotal, Math.max(0, discount));
+
   return { discount, coupon: c };
+}
+
+async function saveCustomer(DB, data, phone) {
+  const existing = await DB.prepare(
+    "SELECT id FROM customers WHERE phone=? ORDER BY id DESC LIMIT 1"
+  ).bind(phone).first();
+
+  if (existing) {
+    await DB.prepare(`UPDATE customers SET
+      name=?,area=?,address=?,landmark=? WHERE id=?`)
+      .bind(
+        data.name || "عميل",
+        data.area || "",
+        data.address || "",
+        data.landmark || "",
+        existing.id
+      ).run();
+  } else {
+    await DB.prepare(`INSERT INTO customers
+      (name,phone,area,address,landmark)
+      VALUES(?,?,?,?,?)`)
+      .bind(
+        data.name || "عميل",
+        phone,
+        data.area || "",
+        data.address || "",
+        data.landmark || ""
+      ).run();
+  }
 }
 
 export default {
@@ -127,13 +275,23 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
 
-    if (request.method === "OPTIONS")
+    if (request.method === "OPTIONS") {
       return new Response(null, { headers: cors });
+    }
 
     try {
-      if (path === "/api/health")
-        return json({ ok: true, store: env.STORE_NAME || "العاصمة ماركت" });
+      if (path.startsWith("/api/")) {
+        await ensureSchema(env.DB);
+      }
 
+      if (path === "/api/health") {
+        return json({
+          ok: true,
+          store: env.STORE_NAME || "العاصمة ماركت"
+        });
+      }
+
+      /* إعدادات المتجر */
       if (path === "/api/config" && request.method === "GET") {
         return json({
           storeName: env.STORE_NAME || "العاصمة ماركت - ليبيا",
@@ -145,64 +303,98 @@ export default {
         });
       }
 
-      // تسجيل حساب جديد
+      /* إنشاء حساب عميل */
       if (path === "/api/auth/register" && request.method === "POST") {
         const d = await body(request);
         const phone = cleanPhone(d.phone);
+        const password = String(d.password || "");
 
-        if (!d.name || phone.length < 8 || !d.password || String(d.password).length < 6)
-          return json({ error: "أدخل الاسم ورقم الهاتف وكلمة مرور من 6 أحرف على الأقل" }, 400);
+        if (phone.length < 8 || !password) {
+          return json({
+            error: "أدخل رقم الهاتف وكلمة السر"
+          }, 400);
+        }
 
-        if (!env.AUTH_SECRET)
-          return json({ error: "إعداد AUTH_SECRET غير موجود" }, 500);
+        if (!env.AUTH_SECRET) {
+          return json({
+            error: "إعداد AUTH_SECRET غير موجود"
+          }, 500);
+        }
 
         const existing = await env.DB.prepare(
           "SELECT phone FROM customer_accounts WHERE phone=?"
         ).bind(phone).first();
 
-        if (existing)
-          return json({ error: "هذا الرقم مسجل مسبقاً، سجل دخولك" }, 409);
+        if (existing) {
+          return json({
+            error: "هذا الرقم مسجل مسبقاً، سجل دخولك"
+          }, 409);
+        }
 
-        const salt = crypto.getRandomValues(new Uint8Array(16));
-        const hashed = await passwordHash(String(d.password), salt);
+        const hashed = await passwordHash(password);
 
         await env.DB.prepare(`INSERT INTO customer_accounts
           (phone,password_hash,password_salt,name,area,address,landmark,points)
           VALUES(?,?,?,?,?,?,?,0)`)
-          .bind(phone, hashed.hash, hashed.salt, d.name,
-            d.area || "", d.address || "", d.landmark || "").run();
+          .bind(
+            phone,
+            hashed.hash,
+            hashed.salt,
+            "عميل",
+            "",
+            "",
+            ""
+          ).run();
+
+        await saveCustomer(env.DB, {
+          name: "عميل"
+        }, phone);
 
         return json({
           ok: true,
-          message: "تم إنشاء حسابك بنجاح",
+          message: "تم تسجيلك بنجاح",
           token: await createToken(phone, env),
           user: {
-            phone, name: d.name,
-            area: d.area || "",
-            address: d.address || "",
-            landmark: d.landmark || "",
+            phone,
+            name: "عميل",
+            area: "",
+            address: "",
+            landmark: "",
             points: 0
           }
         }, 201);
       }
 
-      // تسجيل الدخول
+      /* تسجيل الدخول */
       if (path === "/api/auth/login" && request.method === "POST") {
         const d = await body(request);
         const phone = cleanPhone(d.phone);
+        const password = String(d.password || "");
+
+        if (!phone || !password) {
+          return json({ error: "أدخل رقم الهاتف وكلمة السر" }, 400);
+        }
+
+        if (!env.AUTH_SECRET) {
+          return json({ error: "إعداد AUTH_SECRET غير موجود" }, 500);
+        }
 
         const user = await env.DB.prepare(
           "SELECT * FROM customer_accounts WHERE phone=?"
         ).bind(phone).first();
 
-        if (!user) return json({ error: "رقم الهاتف غير مسجل" }, 404);
+        if (!user) {
+          return json({ error: "رقم الهاتف غير مسجل" }, 404);
+        }
 
         const result = await passwordHash(
-          String(d.password || ""), unb64(user.password_salt)
+          password,
+          unb64(user.password_salt)
         );
 
-        if (result.hash !== user.password_hash)
-          return json({ error: "كلمة المرور غير صحيحة" }, 401);
+        if (result.hash !== user.password_hash) {
+          return json({ error: "كلمة السر غير صحيحة" }, 401);
+        }
 
         return json({
           ok: true,
@@ -218,54 +410,82 @@ export default {
         });
       }
 
-      // بيانات الحساب
+      /* بيانات الحساب */
       if (path === "/api/auth/me" && request.method === "GET") {
         const auth = await getUser(request, env);
-        if (!auth) return json({ error: "سجل الدخول أولاً" }, 401);
 
-        const user = await env.DB.prepare(
-          `SELECT phone,name,area,address,landmark,points
-           FROM customer_accounts WHERE phone=?`
-        ).bind(auth.phone).first();
+        if (!auth) {
+          return json({ error: "سجل الدخول أولاً" }, 401);
+        }
 
-        return user ? json({ ok: true, user }) :
-          json({ error: "الحساب غير موجود" }, 404);
+        const user = await env.DB.prepare(`
+          SELECT phone,name,area,address,landmark,points
+          FROM customer_accounts WHERE phone=?
+        `).bind(auth.phone).first();
+
+        return user
+          ? json({ ok: true, user })
+          : json({ error: "الحساب غير موجود" }, 404);
       }
 
-      // تعديل بيانات الحساب
+      /* تعديل بيانات الحساب */
       if (path === "/api/auth/profile" && request.method === "PUT") {
         const auth = await getUser(request, env);
-        if (!auth) return json({ error: "سجل الدخول أولاً" }, 401);
+
+        if (!auth) {
+          return json({ error: "سجل الدخول أولاً" }, 401);
+        }
 
         const d = await body(request);
-        await env.DB.prepare(`UPDATE customer_accounts
-          SET name=?,area=?,address=?,landmark=? WHERE phone=?`)
-          .bind(d.name || "", d.area || "", d.address || "",
-            d.landmark || "", auth.phone).run();
 
-        return json({ ok: true, message: "تم تحديث بياناتك" });
+        await env.DB.prepare(`UPDATE customer_accounts
+          SET name=?,area=?,address=?,landmark=?
+          WHERE phone=?`)
+          .bind(
+            d.name || "عميل",
+            d.area || "",
+            d.address || "",
+            d.landmark || "",
+            auth.phone
+          ).run();
+
+        await saveCustomer(env.DB, d, auth.phone);
+
+        return json({
+          ok: true,
+          message: "تم تحديث بياناتك"
+        });
       }
 
-      // تغيير كلمة المرور
+      /* تغيير كلمة مرور العميل */
       if (path === "/api/auth/password" && request.method === "PUT") {
         const auth = await getUser(request, env);
-        if (!auth) return json({ error: "سجل الدخول أولاً" }, 401);
+
+        if (!auth) {
+          return json({ error: "سجل الدخول أولاً" }, 401);
+        }
 
         const d = await body(request);
-        if (!d.password || String(d.password).length < 6)
-          return json({ error: "كلمة المرور الجديدة قصيرة" }, 400);
+        const password = String(d.password || "");
 
-        const salt = crypto.getRandomValues(new Uint8Array(16));
-        const hashed = await passwordHash(String(d.password), salt);
+        if (!password) {
+          return json({ error: "أدخل كلمة السر الجديدة" }, 400);
+        }
+
+        const hashed = await passwordHash(password);
 
         await env.DB.prepare(`UPDATE customer_accounts
-          SET password_hash=?,password_salt=? WHERE phone=?`)
+          SET password_hash=?,password_salt=?
+          WHERE phone=?`)
           .bind(hashed.hash, hashed.salt, auth.phone).run();
 
-        return json({ ok: true, message: "تم تغيير كلمة المرور" });
+        return json({
+          ok: true,
+          message: "تم تغيير كلمة السر"
+        });
       }
 
-      // عرض المنتجات
+      /* عرض المنتجات */
       if (path === "/api/products" && request.method === "GET") {
         const q = (url.searchParams.get("q") || "").trim();
         const category = (url.searchParams.get("category") || "").trim();
@@ -284,26 +504,41 @@ export default {
         }
 
         sql += " ORDER BY is_offer DESC,is_best_seller DESC,id DESC";
+
         const { results } = await env.DB.prepare(sql).bind(...args).all();
+
         return json(results || []);
       }
 
-      // الأقسام
+      /* أقسام المنتجات */
       if (path === "/api/categories" && request.method === "GET") {
         const { results } = await env.DB.prepare(
           "SELECT DISTINCT category FROM products WHERE active=1 ORDER BY category"
         ).all();
-        return json(["الكل", ...(results || []).map(x => x.category)]);
+
+        return json([
+          "الكل",
+          ...(results || []).map(x => x.category)
+        ]);
       }
 
-      // فحص الكوبون
+      /* فحص كوبون */
       if (path === "/api/coupons/check" && request.method === "POST") {
         const auth = await getUser(request, env);
-        if (!auth) return json({ error: "سجل الدخول أولاً" }, 401);
+
+        if (!auth) {
+          return json({ error: "سجل الدخول أولاً" }, 401);
+        }
 
         const d = await body(request);
+
         try {
-          const result = await couponCheck(env, d.code, Number(d.subtotal || 0));
+          const result = await couponCheck(
+            env,
+            d.code,
+            Number(d.subtotal || 0)
+          );
+
           return json({
             ok: true,
             discount: result.discount,
@@ -314,23 +549,48 @@ export default {
         }
       }
 
-      // إنشاء طلب - يتطلب تسجيل الدخول
+      /* إنشاء طلب */
       if (path === "/api/orders" && request.method === "POST") {
         const auth = await getUser(request, env);
-        if (!auth) return json({ error: "سجل الدخول قبل إتمام الطلب" }, 401);
+
+        if (!auth) {
+          return json({
+            error: "سجل الدخول قبل إتمام الطلب"
+          }, 401);
+        }
 
         const data = await body(request);
 
-        if (!data.name || !data.phone || !data.address ||
-            !Array.isArray(data.items) || !data.items.length)
-          return json({ error: "يرجى إدخال الاسم والهاتف والعنوان وإضافة منتجات للسلة" }, 400);
+        if (!data.phone || !data.address ||
+            !Array.isArray(data.items) || !data.items.length) {
+          return json({
+            error: "أدخل الهاتف والعنوان وأضف منتجات للسلة"
+          }, 400);
+        }
 
-        if (cleanPhone(data.phone) !== auth.phone)
-          return json({ error: "رقم الهاتف لا يطابق الحساب المسجل" }, 403);
+        if (cleanPhone(data.phone) !== auth.phone) {
+          return json({
+            error: "رقم الهاتف لا يطابق الحساب المسجل"
+          }, 403);
+        }
 
         const paymentMethod = String(data.payment_method || "");
-        if (!["cash", "services"].includes(paymentMethod))
-          return json({ error: "اختر طريقة الدفع: كاش أو خدمات" }, 400);
+
+        if (!["cash", "services"].includes(paymentMethod)) {
+          return json({
+            error: "اختر طريقة الدفع: كاش أو خدمات"
+          }, 400);
+        }
+
+        const account = await env.DB.prepare(
+          "SELECT * FROM customer_accounts WHERE phone=?"
+        ).bind(auth.phone).first();
+
+        if (!account) {
+          return json({ error: "الحساب غير موجود" }, 404);
+        }
+
+        const customerName = data.name || account.name || "عميل";
 
         let subtotal = 0;
         const items = [];
@@ -340,15 +600,25 @@ export default {
             "SELECT id,name,price,stock FROM products WHERE id=? AND active=1"
           ).bind(Number(item.id)).first();
 
-          const qty = Math.max(1, Math.min(999, Number(item.quantity) || 1));
+          const qty = Math.max(
+            1,
+            Math.min(999, Number(item.quantity) || 1)
+          );
 
-          if (!product)
-            return json({ error: "أحد المنتجات لم يعد متاحاً" }, 400);
+          if (!product) {
+            return json({
+              error: "أحد المنتجات لم يعد متاحاً"
+            }, 400);
+          }
 
-          if (product.stock > 0 && qty > product.stock)
-            return json({ error: `الكمية غير متوفرة للمنتج: ${product.name}` }, 400);
+          if (product.stock > 0 && qty > product.stock) {
+            return json({
+              error: `الكمية غير متوفرة للمنتج: ${product.name}`
+            }, 400);
+          }
 
           subtotal += Number(product.price) * qty;
+
           items.push({
             id: product.id,
             name: product.name,
@@ -362,7 +632,12 @@ export default {
 
         if (data.coupon) {
           try {
-            const checked = await couponCheck(env, data.coupon, subtotal);
+            const checked = await couponCheck(
+              env,
+              data.coupon,
+              subtotal
+            );
+
             discount = checked.discount;
             coupon = checked.coupon;
           } catch (e) {
@@ -372,9 +647,11 @@ export default {
 
         const freeOn = env.FREE_DELIVERY_ENABLED === "true";
         const threshold = Number(env.FREE_DELIVERY_MINIMUM || 50);
+
         const fee = data.fulfillment === "pickup" ||
           (freeOn && subtotal >= threshold)
-          ? 0 : Number(env.DELIVERY_FEE || 15);
+          ? 0
+          : Number(env.DELIVERY_FEE || 15);
 
         const total = Math.max(0, subtotal - discount) + fee;
 
@@ -382,31 +659,62 @@ export default {
           (customer_name,phone,area,address,landmark,fulfillment,notes,
            subtotal,delivery_fee,total,items_json,payment_method)
           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
-          .bind(data.name, auth.phone, data.area || "",
-            data.address, data.landmark || "", data.fulfillment || "delivery",
-            data.notes || "", subtotal, fee, total, JSON.stringify(items),
-            paymentMethod).run();
+          .bind(
+            customerName,
+            auth.phone,
+            data.area || account.area || "",
+            data.address,
+            data.landmark || "",
+            data.fulfillment || "delivery",
+            data.notes || "",
+            subtotal,
+            fee,
+            total,
+            JSON.stringify(items),
+            paymentMethod
+          ).run();
 
         const orderId = result.meta.last_row_id;
 
-        await env.DB.prepare(`INSERT INTO customers
-          (name,phone,area,address,landmark)
-          VALUES(?,?,?,?,?)`)
-          .bind(data.name, auth.phone, data.area || "",
-            data.address, data.landmark || "").run();
+        await saveCustomer(env.DB, {
+          name: customerName,
+          area: data.area || "",
+          address: data.address,
+          landmark: data.landmark || ""
+        }, auth.phone);
 
         const earnedPoints = Math.floor(total / 10);
 
         await env.DB.prepare(`UPDATE customer_accounts
           SET name=?,area=?,address=?,landmark=?,points=points+?
           WHERE phone=?`)
-          .bind(data.name, data.area || "", data.address,
-            data.landmark || "", earnedPoints, auth.phone).run();
+          .bind(
+            customerName,
+            data.area || "",
+            data.address,
+            data.landmark || "",
+            earnedPoints,
+            auth.phone
+          ).run();
+
+        await env.DB.prepare(`
+          INSERT INTO loyalty_points (phone,points)
+          VALUES(?,?)
+          ON CONFLICT(phone) DO UPDATE SET points=excluded.points
+        `).bind(
+          auth.phone,
+          Number(account.points || 0) + earnedPoints
+        ).run();
 
         await env.DB.prepare(`INSERT INTO point_transactions
           (phone,order_id,points,description)
           VALUES(?,?,?,?)`)
-          .bind(auth.phone, orderId, earnedPoints, "نقاط الطلب").run();
+          .bind(
+            auth.phone,
+            orderId,
+            earnedPoints,
+            "نقاط الطلب"
+          ).run();
 
         if (coupon) {
           await env.DB.prepare(
@@ -417,7 +725,12 @@ export default {
         await env.DB.prepare(`INSERT INTO order_extras
           (order_id,coupon_code,discount,earned_points)
           VALUES(?,?,?,?)`)
-          .bind(orderId, coupon?.code || "", discount, earnedPoints).run();
+          .bind(
+            orderId,
+            coupon?.code || "",
+            discount,
+            earnedPoints
+          ).run();
 
         return json({
           ok: true,
@@ -434,19 +747,24 @@ export default {
         }, 201);
       }
 
-      // نقاط العميل
+      /* نقاط العميل */
       if (path === "/api/account/points" && request.method === "GET") {
         const auth = await getUser(request, env);
-        if (!auth) return json({ error: "سجل الدخول أولاً" }, 401);
+
+        if (!auth) {
+          return json({ error: "سجل الدخول أولاً" }, 401);
+        }
 
         const user = await env.DB.prepare(
           "SELECT points FROM customer_accounts WHERE phone=?"
         ).bind(auth.phone).first();
 
-        const { results } = await env.DB.prepare(
-          `SELECT points,description,created_at
-           FROM point_transactions WHERE phone=? ORDER BY id DESC LIMIT 100`
-        ).bind(auth.phone).all();
+        const { results } = await env.DB.prepare(`
+          SELECT points,description,created_at
+          FROM point_transactions
+          WHERE phone=?
+          ORDER BY id DESC LIMIT 100
+        `).bind(auth.phone).all();
 
         return json({
           points: user?.points || 0,
@@ -454,28 +772,61 @@ export default {
         });
       }
 
-      // الإدارة
-      if (path.startsWith("/api/admin/")) {
-        if (!(await adminOK(request, env)))
-          return json({ error: "غير مصرح. تحقق من رمز الإدارة." }, 401);
+      /* عرض الصور من R2 */
+      if (path.startsWith("/images/") && request.method === "GET") {
+        if (!env.IMAGES) {
+          return json({ error: "تخزين الصور غير مربوط" }, 503);
+        }
 
-        // الطلبات
+        const key = decodeURIComponent(path.slice("/images/".length));
+        const object = await env.IMAGES.get(key);
+
+        if (!object) {
+          return json({ error: "الصورة غير موجودة" }, 404);
+        }
+
+        const headers = new Headers(cors);
+        object.writeHttpMetadata(headers);
+        headers.set("Cache-Control", "public, max-age=31536000");
+        headers.set("ETag", object.httpEtag);
+
+        return new Response(object.body, { headers });
+      }
+
+      /* لوحة الإدارة */
+      if (path.startsWith("/api/admin/")) {
+        if (!(await adminOK(request, env))) {
+          return json({
+            error: "غير مصرح. تحقق من رمز الإدارة."
+          }, 401);
+        }
+
+        /* الطلبات */
         if (path === "/api/admin/orders" && request.method === "GET") {
           const { results } = await env.DB.prepare(
             "SELECT * FROM orders ORDER BY id DESC LIMIT 300"
           ).all();
 
-          return json((results || []).map(o => ({
-            ...o,
-            items: JSON.parse(o.items_json || "[]"),
-            payment_method_label:
-              o.payment_method === "services" ? "خدمات" : "كاش"
-          })));
+          return json((results || []).map(o => {
+            let items = [];
+
+            try {
+              items = JSON.parse(o.items_json || "[]");
+            } catch {}
+
+            return {
+              ...o,
+              items,
+              payment_method_label:
+                o.payment_method === "services" ? "خدمات" : "كاش"
+            };
+          }));
         }
 
-        // عرض المنتجات مع البحث
+        /* البحث وعرض المنتجات */
         if (path === "/api/admin/products" && request.method === "GET") {
           const q = (url.searchParams.get("q") || "").trim();
+
           let sql = "SELECT * FROM products";
           const args = [];
 
@@ -485,16 +836,21 @@ export default {
           }
 
           sql += " ORDER BY id DESC";
+
           const { results } = await env.DB.prepare(sql).bind(...args).all();
+
           return json(results || []);
         }
 
-        // إضافة منتج
+        /* إضافة منتج */
         if (path === "/api/admin/products" && request.method === "POST") {
           const d = await body(request);
 
-          if (!d.name || !Number.isFinite(Number(d.price)) || Number(d.price) < 0)
-            return json({ error: "اسم المنتج والسعر مطلوبان" }, 400);
+          if (!d.name || !Number.isFinite(Number(d.price)) || Number(d.price) < 0) {
+            return json({
+              error: "اسم المنتج والسعر مطلوبان"
+            }, 400);
+          }
 
           const r = await env.DB.prepare(`INSERT INTO products
             (name,description,category,price,old_price,image_url,stock,
@@ -512,30 +868,38 @@ export default {
               d.is_best_seller ? 1 : 0
             ).run();
 
-          return json({ ok: true, id: r.meta.last_row_id }, 201);
+          return json({
+            ok: true,
+            id: r.meta.last_row_id
+          }, 201);
         }
 
-        // تعديل منتج
+        /* تعديل منتج */
         if (path.startsWith("/api/admin/products/") && request.method === "PUT") {
           const id = Number(path.split("/").pop());
           const d = await body(request);
 
-          if (!Number.isInteger(id) || id <= 0)
+          if (!Number.isInteger(id) || id <= 0) {
             return json({ error: "رقم الصنف غير صحيح" }, 400);
+          }
 
-          if (!d.name || !Number.isFinite(Number(d.price)) || Number(d.price) < 0)
+          if (!d.name || !Number.isFinite(Number(d.price)) || Number(d.price) < 0) {
             return json({ error: "اسم المنتج والسعر مطلوبان" }, 400);
+          }
 
           const existing = await env.DB.prepare(
             "SELECT id FROM products WHERE id=?"
           ).bind(id).first();
 
-          if (!existing) return json({ error: "الصنف غير موجود" }, 404);
+          if (!existing) {
+            return json({ error: "الصنف غير موجود" }, 404);
+          }
 
           await env.DB.prepare(`UPDATE products SET
             name=?,description=?,category=?,price=?,
             old_price=?,image_url=?,stock=?,
-            is_offer=?,is_best_seller=?,active=? WHERE id=?`)
+            is_offer=?,is_best_seller=?,active=?
+            WHERE id=?`)
             .bind(
               d.name,
               d.description || "",
@@ -550,42 +914,180 @@ export default {
               id
             ).run();
 
-          return json({ ok: true, message: "تم تعديل الصنف بنجاح", id });
+          return json({
+            ok: true,
+            message: "تم تعديل الصنف بنجاح",
+            id
+          });
         }
 
-        // إخفاء منتج بدلاً من حذفه نهائياً
+        /* إخفاء منتج */
         if (path.startsWith("/api/admin/products/") && request.method === "DELETE") {
           const id = Number(path.split("/").pop());
-          if (!Number.isInteger(id) || id <= 0)
+
+          if (!Number.isInteger(id) || id <= 0) {
             return json({ error: "رقم الصنف غير صحيح" }, 400);
+          }
 
           await env.DB.prepare(
             "UPDATE products SET active=0 WHERE id=?"
           ).bind(id).run();
 
-          return json({ ok: true, message: "تم إخفاء الصنف" });
+          return json({
+            ok: true,
+            message: "تم إخفاء الصنف"
+          });
         }
 
-        // تحديث حالة الطلب
+        /* رفع صورة منتج إلى R2 */
+        if (path === "/api/admin/images" && request.method === "POST") {
+          if (!env.IMAGES) {
+            return json({
+              error: "ربط تخزين الصور IMAGES غير موجود"
+            }, 503);
+          }
+
+          const form = await request.formData();
+          const file = form.get("image");
+
+          if (!file || typeof file.arrayBuffer !== "function") {
+            return json({ error: "اختر صورة أولاً" }, 400);
+          }
+
+          if (!file.type || !file.type.startsWith("image/")) {
+            return json({ error: "الملف المختار ليس صورة" }, 400);
+          }
+
+          if (file.size > 5 * 1024 * 1024) {
+            return json({ error: "حجم الصورة يجب ألا يتجاوز 5 ميجابايت" }, 400);
+          }
+
+          const ext = ({
+            "image/jpeg": "jpg",
+            "image/png": "png",
+            "image/webp": "webp",
+            "image/gif": "gif"
+          })[file.type];
+
+          if (!ext) {
+            return json({
+              error: "صيغة الصورة غير مدعومة. استخدم JPG أو PNG أو WEBP أو GIF"
+            }, 400);
+          }
+
+          const key = `products/${crypto.randomUUID()}.${ext}`;
+
+          await env.IMAGES.put(key, await file.arrayBuffer(), {
+            httpMetadata: {
+              contentType: file.type
+            }
+          });
+
+          return json({
+            ok: true,
+            key,
+            image_url: `/images/${key}`
+          }, 201);
+        }
+
+        /* عرض العملاء */
+        if (path === "/api/admin/customers" && request.method === "GET") {
+          const { results } = await env.DB.prepare(`
+            SELECT
+              a.phone,
+              a.name,
+              a.area,
+              a.address,
+              a.landmark,
+              a.points,
+              a.created_at,
+              (SELECT COUNT(*) FROM orders o WHERE o.phone=a.phone) AS orders_count
+            FROM customer_accounts a
+            ORDER BY a.created_at DESC
+          `).all();
+
+          return json(results || []);
+        }
+
+        /* إعادة تعيين كلمة سر عميل */
+        if (path.startsWith("/api/admin/customers/") &&
+            path.endsWith("/password") &&
+            request.method === "PUT") {
+
+          const parts = path.split("/");
+          const phone = decodeURIComponent(parts[4] || "");
+          const d = await body(request);
+          const password = String(d.password || "");
+
+          if (!phone || !password) {
+            return json({
+              error: "أدخل رقم العميل وكلمة السر الجديدة"
+            }, 400);
+          }
+
+          const user = await env.DB.prepare(
+            "SELECT phone FROM customer_accounts WHERE phone=?"
+          ).bind(phone).first();
+
+          if (!user) {
+            return json({ error: "العميل غير موجود" }, 404);
+          }
+
+          const hashed = await passwordHash(password);
+
+          await env.DB.prepare(`UPDATE customer_accounts
+            SET password_hash=?,password_salt=?
+            WHERE phone=?`)
+            .bind(hashed.hash, hashed.salt, phone).run();
+
+          return json({
+            ok: true,
+            message: "تم تغيير كلمة سر العميل"
+          });
+        }
+
+        /* تحديث حالة الطلب */
         if (path.startsWith("/api/admin/orders/") && request.method === "PUT") {
           const id = Number(path.split("/").pop());
           const d = await body(request);
 
-          if (!Number.isInteger(id) || id <= 0)
-            return json({ error: "رقم الطلب غير صحيح" }, 400);
+          const allowed = [
+            "جديد",
+            "قيد التجهيز",
+            "في الطريق",
+            "مكتمل",
+            "ملغي"
+          ];
 
-          await env.DB.prepare("UPDATE orders SET status=? WHERE id=?")
-            .bind(d.status || "جديد", id).run();
+          if (!Number.isInteger(id) || id <= 0) {
+            return json({ error: "رقم الطلب غير صحيح" }, 400);
+          }
+
+          if (!allowed.includes(d.status)) {
+            return json({ error: "حالة الطلب غير صحيحة" }, 400);
+          }
+
+          await env.DB.prepare(
+            "UPDATE orders SET status=? WHERE id=?"
+          ).bind(d.status, id).run();
 
           return json({ ok: true });
         }
 
-        // إحصائيات الإدارة
+        /* إحصائيات */
         if (path === "/api/admin/stats" && request.method === "GET") {
           const [orders, sales, products] = await Promise.all([
-            env.DB.prepare("SELECT COUNT(*) AS n FROM orders").first(),
-            env.DB.prepare("SELECT COALESCE(SUM(total),0) AS n FROM orders WHERE status!='ملغي'").first(),
-            env.DB.prepare("SELECT COUNT(*) AS n FROM products WHERE active=1").first()
+            env.DB.prepare(
+              "SELECT COUNT(*) AS n FROM orders"
+            ).first(),
+
+            env.DB.prepare(
+              "SELECT COALESCE(SUM(total),0) AS n FROM orders WHERE status!='ملغي'"
+            ).first(),
+
+            env.DB.prepare(
+              "SELECT COUNT(*) AS n FROM products WHERE active=1"
+            ).first()
           ]);
 
           return json({
@@ -595,12 +1097,15 @@ export default {
           });
         }
 
-        // إنشاء كوبون
+        /* إنشاء كوبون */
         if (path === "/api/admin/coupons" && request.method === "POST") {
           const d = await body(request);
 
-          if (!d.code || !Number(d.discount_value))
-            return json({ error: "رمز الكوبون وقيمة الخصم مطلوبان" }, 400);
+          if (!d.code || !Number(d.discount_value)) {
+            return json({
+              error: "رمز الكوبون وقيمة الخصم مطلوبان"
+            }, 400);
+          }
 
           await env.DB.prepare(`INSERT INTO coupons
             (code,discount_type,discount_value,min_subtotal,max_discount,
@@ -619,17 +1124,19 @@ export default {
           return json({ ok: true }, 201);
         }
 
-        // عرض الكوبونات
+        /* عرض الكوبونات */
         if (path === "/api/admin/coupons" && request.method === "GET") {
           const { results } = await env.DB.prepare(
             "SELECT * FROM coupons ORDER BY id DESC"
           ).all();
+
           return json(results || []);
         }
       }
 
-      if (env.ASSETS)
+      if (env.ASSETS) {
         return env.ASSETS.fetch(request);
+      }
 
       return json({ error: "المسار غير موجود" }, 404);
 
