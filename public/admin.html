@@ -231,6 +231,41 @@ th{background:#f6f7f4}
 <!-- إدارة الموقع -->
 <section id="settingsSection" class="hidden">
 
+<!-- إعدادات واجهة المتجر الجديدة -->
+<div class="box">
+<h3>إدارة واجهة المتجر</h3>
+<p class="muted">من هنا يمكنك تغيير شكل وبيانات واجهة العاصمة ماركت التي تظهر للزبائن.</p>
+
+<form id="storefrontForm">
+
+<label>اسم المتجر</label>
+<input id="storeName" maxlength="100" required placeholder="العاصمة ماركت">
+
+<label>رابط شعار المتجر</label>
+<input id="storeLogo" type="url" placeholder="https://example.com/logo.png">
+<p class="muted">ضع رابط صورة الشعار. اتركه فارغاً لاستخدام اسم المتجر فقط.</p>
+
+<label>رابط صورة الغلاف</label>
+<input id="storeCover" type="url" placeholder="https://example.com/cover.jpg">
+<p class="muted">صورة تظهر أعلى واجهة المتجر.</p>
+
+<label>رسالة الترحيب</label>
+<textarea id="welcomeMessage" maxlength="500" rows="3" placeholder="أهلاً بك في العاصمة ماركت ❤️"></textarea>
+
+<label>نص الإعلان</label>
+<textarea id="announcementText" maxlength="500" rows="3" placeholder="اكتب الإعلان الذي تريد عرضه للزبائن"></textarea>
+
+<label>
+<input type="checkbox" id="announcementEnabled" style="width:auto">
+تفعيل ظهور الإعلان في واجهة المتجر
+</label>
+
+<button type="submit">حفظ إعدادات واجهة المتجر</button>
+<p id="storefrontMsg" class="status muted"></p>
+
+</form>
+</div>
+
 <div class="box">
 <h3>إدارة التوصيل المجاني</h3>
 <p class="muted">فعّل العرض وحدد الحد الأدنى للطلب ومدة استمراره بالدقائق.</p>
@@ -296,7 +331,7 @@ th{background:#f6f7f4}
 <div class="box">
 <h3>تحديث بيانات الإعدادات</h3>
 <button onclick="loadSettings()">إعادة تحميل إعدادات الموقع</button>
-<p class="muted">تظهر هنا إعدادات التوصيل والشرائح التي يدعمها الخادم.</p>
+<p class="muted">تظهر هنا إعدادات التوصيل والشرائح وواجهة المتجر التي يدعمها الخادم.</p>
 </div>
 
 </section>
@@ -826,6 +861,54 @@ $('#coupons').textContent=e.message;
 }
 }
 
+/* تحميل إعدادات واجهة المتجر */
+async function loadStorefrontSettings(){
+try{
+const s=await api('/api/admin/settings/storefront');
+
+$('#storeName').value=s.store_name??'العاصمة ماركت';
+$('#storeLogo').value=s.store_logo??'';
+$('#storeCover').value=s.store_cover??'';
+$('#welcomeMessage').value=s.welcome_message??'أهلاً بك في العاصمة ماركت ❤️';
+$('#announcementText').value=s.announcement_text??'';
+$('#announcementEnabled').checked=
+s.announcement_enabled===true||s.announcement_enabled==='true'||s.announcement_enabled===1;
+
+}catch(e){
+message('#storefrontMsg','تعذر تحميل إعدادات واجهة المتجر: '+e.message);
+}
+}
+
+/* حفظ إعدادات واجهة المتجر */
+$('#storefrontForm').onsubmit=async e=>{
+e.preventDefault();
+
+const data={
+store_name:$('#storeName').value.trim(),
+store_logo:$('#storeLogo').value.trim(),
+store_cover:$('#storeCover').value.trim(),
+welcome_message:$('#welcomeMessage').value.trim(),
+announcement_text:$('#announcementText').value.trim(),
+announcement_enabled:$('#announcementEnabled').checked
+};
+
+if(!data.store_name){
+message('#storefrontMsg','اكتب اسم المتجر أولاً.');
+return;
+}
+
+try{
+await api('/api/admin/settings/storefront',{
+method:'PUT',
+body:JSON.stringify(data)
+});
+
+message('#storefrontMsg','تم حفظ إعدادات واجهة المتجر بنجاح.',true);
+}catch(err){
+message('#storefrontMsg','تعذر الحفظ: '+err.message);
+}
+};
+
 async function loadSettings(){
 try{
 const s=await api('/api/admin/settings');
@@ -862,6 +945,9 @@ $('#tierGold').value=tiers.gold??tiers.gold_threshold??3000;
 }catch(e){
 alert('تعذر تحميل الإعدادات: '+e.message);
 }
+
+/* تحميل إعدادات الواجهة بشكل مستقل */
+await loadStorefrontSettings();
 }
 
 $('#freeDeliveryForm').onsubmit=async e=>{
