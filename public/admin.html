@@ -1,12 +1,253 @@
-<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>إدارة العاصمة ماركت</title>
-<style>body{font-family:system-ui;background:#f3f5f1;margin:0;color:#222}header{background:#173f2a;color:white;padding:18px}main{max-width:950px;margin:auto;padding:16px}.box{background:white;padding:16px;border-radius:14px;margin:14px 0}input,textarea,select,button{font:inherit;padding:11px;border:1px solid #ddd;border-radius:9px;margin:5px 0;width:100%}button{background:#173f2a;color:white;border:0}table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:9px;border-bottom:1px solid #eee;text-align:right}.stats{display:flex;gap:8px;flex-wrap:wrap}.stat{background:#e9f0e9;padding:12px;border-radius:10px;flex:1;min-width:100px}.muted{color:#777;font-size:13px}</style></head><body><header><h2>لوحة إدارة العاصمة ماركت</h2><div>إدارة المنتجات والطلبات</div></header><main>
-<div class="box"><label>رمز الإدارة (ADMIN_TOKEN)</label><input id="token" type="password" placeholder="أدخل رمز الإدارة"><button onclick="login()">دخول</button><p class="muted" id="msg">يجب ضبط ADMIN_TOKEN كسرّ في Cloudflare قبل الدخول.</p></div>
-<div id="dashboard" style="display:none"><div class="stats" id="stats"></div>
-<div class="box"><h3>إضافة منتج</h3><form id="productForm"><input name="name" placeholder="اسم المنتج" required><input name="category" placeholder="التصنيف"><input name="price" type="number" step=".01" placeholder="السعر" required><input name="old_price" type="number" step=".01" placeholder="السعر السابق (اختياري)"><input name="stock" type="number" placeholder="الكمية المتوفرة"><input name="image_url" placeholder="رابط صورة المنتج"><textarea name="description" placeholder="وصف المنتج"></textarea><label><input type="checkbox" name="is_offer" style="width:auto"> عرض</label><label><input type="checkbox" name="is_best_seller" style="width:auto"> الأكثر مبيعاً</label><button>حفظ المنتج</button></form></div>
-<div class="box"><h3>المنتجات</h3><div id="products"></div></div><div class="box"><h3>الطلبات</h3><div id="orders"></div></div></div></main>
-<script>let token='';const $=s=>document.querySelector(s);async function api(path,opt={}){let r=await fetch(path,{...opt,headers:{'Content-Type':'application/json','Authorization':'Bearer '+token,...opt.headers}});let d=await r.json();if(!r.ok)throw Error(d.error||'خطأ');return d}
-async function login(){token=$('#token').value;try{await refresh();$('#dashboard').style.display='block';$('#msg').textContent='تم الدخول بنجاح'}catch(e){$('#msg').textContent=e.message}}
-async function refresh(){let [s,p,o]=await Promise.all([api('/api/admin/stats'),api('/api/admin/products'),api('/api/admin/orders')]);$('#stats').innerHTML=`<div class="stat">الطلبات<br><b>${s.orders}</b></div><div class="stat">المبيعات<br><b>${s.sales} د.ل</b></div><div class="stat">المنتجات<br><b>${s.products}</b></div>`;$('#products').innerHTML='<table><tr><th>المنتج</th><th>السعر</th><th>المخزون</th><th></th></tr>'+p.map(x=>`<tr><td>${x.name}</td><td>${x.price}</td><td>${x.stock}</td><td><button onclick="del(${x.id})">إخفاء</button></td></tr>`).join('')+'</table>';$('#orders').innerHTML='<table><tr><th>رقم</th><th>الزبون</th><th>الهاتف</th><th>الإجمالي</th><th>الحالة</th><th>تحديث</th></tr>'+o.map(x=>`<tr><td>${x.id}</td><td>${x.customer_name}</td><td>${x.phone}</td><td>${x.total}</td><td>${x.status}</td><td><select onchange="status(${x.id},this.value)"><option>جديد</option><option>قيد التجهيز</option><option>في الطريق</option><option>مكتمل</option><option>ملغي</option></select></td></tr>`).join('')+'</table>'}
-async function del(id){if(confirm('إخفاء المنتج؟')){await api('/api/admin/products/'+id,{method:'DELETE'});refresh()}}
-async function status(id,v){await api('/api/admin/orders/'+id,{method:'PUT',body:JSON.stringify({status:v})});refresh()}
-$('#productForm').onsubmit=async e=>{e.preventDefault();let d=Object.fromEntries(new FormData(e.target));d.is_offer=e.target.is_offer.checked;d.is_best_seller=e.target.is_best_seller.checked;await api('/api/admin/products',{method:'POST',body:JSON.stringify(d)});e.target.reset();refresh()};</script></body></html>
+
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>إدارة العاصمة ماركت</title>
+<style>
+body{font-family:system-ui;background:#f3f5f1;margin:0;color:#222}
+header{background:#173f2a;color:white;padding:18px}
+main{max-width:950px;margin:auto;padding:16px}
+.box{background:white;padding:16px;border-radius:14px;margin:14px 0}
+input,textarea,select,button{font:inherit;padding:11px;border:1px solid #ddd;border-radius:9px;margin:5px 0;width:100%;box-sizing:border-box}
+button{background:#173f2a;color:white;border:0;cursor:pointer}
+button.edit{background:#b87916}
+button.cancel{background:#777}
+button.delete{background:#a52d2d}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{padding:9px;border-bottom:1px solid #eee;text-align:right}
+.stats{display:flex;gap:8px;flex-wrap:wrap}
+.stat{background:#e9f0e9;padding:12px;border-radius:10px;flex:1;min-width:100px}
+.muted{color:#777;font-size:13px}
+.actions{display:flex;gap:5px;min-width:140px}
+.actions button{padding:8px}
+#editBox{display:none;border:2px solid #b87916}
+</style>
+</head>
+<body>
+<header>
+<h2>لوحة إدارة العاصمة ماركت</h2>
+<div>إدارة المنتجات والطلبات</div>
+</header>
+<main>
+
+<div class="box">
+<label>رمز الإدارة (ADMIN_TOKEN)</label>
+<input id="token" type="password" placeholder="أدخل رمز الإدارة">
+<button onclick="login()">دخول</button>
+<p class="muted" id="msg">أدخل رمز الإدارة للدخول.</p>
+</div>
+
+<div id="dashboard" style="display:none">
+
+<div class="stats" id="stats"></div>
+
+<div class="box">
+<h3 id="formTitle">إضافة منتج</h3>
+<form id="productForm">
+<input name="name" placeholder="اسم المنتج" required>
+<input name="category" placeholder="التصنيف">
+<input name="price" type="number" step=".01" placeholder="السعر" required>
+<input name="old_price" type="number" step=".01" placeholder="السعر السابق">
+<input name="stock" type="number" placeholder="الكمية المتوفرة">
+<input name="image_url" placeholder="رابط صورة المنتج">
+<textarea name="description" placeholder="وصف المنتج"></textarea>
+<label><input type="checkbox" name="is_offer" style="width:auto"> عرض</label>
+<label><input type="checkbox" name="is_best_seller" style="width:auto"> الأكثر مبيعاً</label>
+<button id="saveBtn">حفظ المنتج</button>
+<button type="button" class="cancel" id="cancelEdit" onclick="resetForm()" style="display:none">إلغاء التعديل</button>
+</form>
+</div>
+
+<div class="box">
+<h3>المنتجات</h3>
+<div id="products"></div>
+</div>
+
+<div class="box">
+<h3>الطلبات</h3>
+<div id="orders"></div>
+</div>
+
+</div>
+</main>
+
+<script>
+let token='';
+let editingId=null;
+const $=s=>document.querySelector(s);
+
+async function api(path,opt={}){
+let r=await fetch(path,{
+...opt,
+headers:{
+'Content-Type':'application/json',
+'Authorization':'Bearer '+token,
+...opt.headers
+}
+});
+let d=await r.json();
+if(!r.ok)throw Error(d.error||'حدث خطأ');
+return d;
+}
+
+async function login(){
+token=$('#token').value.trim();
+try{
+await refresh();
+$('#dashboard').style.display='block';
+$('#msg').textContent='تم الدخول بنجاح';
+}catch(e){
+$('#msg').textContent=e.message;
+}
+}
+
+async function refresh(){
+let [s,p,o]=await Promise.all([
+api('/api/admin/stats'),
+api('/api/admin/products'),
+api('/api/admin/orders')
+]);
+
+$('#stats').innerHTML=`
+<div class="stat">الطلبات<br><b>${s.orders}</b></div>
+<div class="stat">المبيعات<br><b>${s.sales} د.ل</b></div>
+<div class="stat">المنتجات<br><b>${s.products}</b></div>`;
+
+$('#products').innerHTML=`
+<table>
+<tr><th>المنتج</th><th>السعر</th><th>المخزون</th><th>الإجراءات</th></tr>
+${p.map(x=>`
+<tr>
+<td>${escapeHTML(x.name)}</td>
+<td>${x.price}</td>
+<td>${x.stock}</td>
+<td>
+<div class="actions">
+<button class="edit" onclick="editProduct(${x.id})">تعديل</button>
+<button class="delete" onclick="del(${x.id})">إخفاء</button>
+</div>
+</td>
+</tr>`).join('')}
+</table>`;
+
+$('#orders').innerHTML=`
+<table>
+<tr><th>رقم</th><th>الزبون</th><th>الهاتف</th><th>الإجمالي</th><th>الحالة</th><th>تحديث</th></tr>
+${o.map(x=>`
+<tr>
+<td>${x.id}</td>
+<td>${escapeHTML(x.customer_name)}</td>
+<td>${escapeHTML(x.phone)}</td>
+<td>${x.total}</td>
+<td>${escapeHTML(x.status||'جديد')}</td>
+<td>
+<select onchange="status(${x.id},this.value)">
+<option ${x.status==='جديد'?'selected':''}>جديد</option>
+<option ${x.status==='قيد التجهيز'?'selected':''}>قيد التجهيز</option>
+<option ${x.status==='في الطريق'?'selected':''}>في الطريق</option>
+<option ${x.status==='مكتمل'?'selected':''}>مكتمل</option>
+<option ${x.status==='ملغي'?'selected':''}>ملغي</option>
+</select>
+</td>
+</tr>`).join('')}
+</table>`;
+}
+
+function escapeHTML(value){
+return String(value??'').replace(/[&<>"']/g,c=>({
+'&':'&amp;','<':'&lt;','>':'&gt;',
+'"':'&quot;',"'":'&#39;'
+}[c]));
+}
+
+async function editProduct(id){
+try{
+const products=await api('/api/admin/products');
+const x=products.find(p=>Number(p.id)===Number(id));
+if(!x)throw Error('الصنف غير موجود');
+
+editingId=id;
+const f=$('#productForm');
+
+for(const key of ['name','category','price','old_price','stock','image_url','description']){
+f.elements[key].value=x[key]??'';
+}
+
+f.elements.is_offer.checked=!!x.is_offer;
+f.elements.is_best_seller.checked=!!x.is_best_seller;
+
+$('#formTitle').textContent='تعديل الصنف رقم '+id;
+$('#saveBtn').textContent='حفظ التعديلات';
+$('#cancelEdit').style.display='block';
+
+$('#formTitle').scrollIntoView({behavior:'smooth'});
+}catch(e){
+alert(e.message);
+}
+}
+
+function resetForm(){
+editingId=null;
+$('#productForm').reset();
+$('#formTitle').textContent='إضافة منتج';
+$('#saveBtn').textContent='حفظ المنتج';
+$('#cancelEdit').style.display='none';
+}
+
+async function del(id){
+if(confirm('إخفاء المنتج؟')){
+try{
+await api('/api/admin/products/'+id,{method:'DELETE'});
+await refresh();
+}catch(e){alert(e.message)}
+}
+}
+
+async function status(id,v){
+try{
+await api('/api/admin/orders/'+id,{
+method:'PUT',
+body:JSON.stringify({status:v})
+});
+await refresh();
+}catch(e){alert(e.message)}
+}
+
+$('#productForm').onsubmit=async e=>{
+e.preventDefault();
+const f=e.target;
+const d=Object.fromEntries(new FormData(f));
+
+d.is_offer=f.elements.is_offer.checked;
+d.is_best_seller=f.elements.is_best_seller.checked;
+d.stock=Number(d.stock||0);
+d.price=Number(d.price);
+d.old_price=d.old_price?Number(d.old_price):null;
+
+try{
+if(editingId){
+await api('/api/admin/products/'+editingId,{
+method:'PUT',
+body:JSON.stringify(d)
+});
+alert('تم تعديل الصنف بنجاح');
+}else{
+await api('/api/admin/products',{
+method:'POST',
+body:JSON.stringify(d)
+});
+alert('تمت إضافة المنتج بنجاح');
+}
+
+resetForm();
+await refresh();
+
+}catch(err){
+alert(err.message);
+}
+};
+</script>
+</body>
+</html>
