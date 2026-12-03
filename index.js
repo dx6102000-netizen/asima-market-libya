@@ -1,441 +1,723 @@
-
 const cors = {
+
   "Access-Control-Allow-Origin": "*",
+
   "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS",
+
   "Access-Control-Allow-Headers": "Content-Type,Authorization"
+
 };
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
+
   status,
+
   headers: { "Content-Type": "application/json; charset=utf-8", ...cors }
+
 });
 
 const body = async req => {
+
   try { return await req.json(); } catch { return {}; }
+
 };
 
 const cleanPhone = p => String(p || "").replace(/\s+/g, "").trim();
+
 const money = n => Math.round((Number(n) || 0) * 100) / 100;
 
 const whatsappNumber = p => {
+
   let n = String(p || "").replace(/\D/g, "");
+
   if (n.startsWith("00")) n = n.slice(2);
+
   if (n.startsWith("0")) n = "218" + n.slice(1);
+
   if (!n.startsWith("218")) n = "218" + n;
+
   return n;
+
 };
 
 const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)))
+
   .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
 const unb64 = s => Uint8Array.from(
+
   atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - s.length % 4) % 4)),
+
   c => c.charCodeAt(0)
+
 );
 
 async function passwordHash(password, salt) {
+
   const key = await crypto.subtle.importKey(
+
     "raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]
+
   );
 
   const actualSalt = salt || crypto.getRandomValues(new Uint8Array(16));
 
   const bits = await crypto.subtle.deriveBits({
+
     name: "PBKDF2",
+
     salt: actualSalt,
+
     iterations: 100000,
+
     hash: "SHA-256"
+
   }, key, 256);
 
   return { salt: b64(actualSalt), hash: b64(bits) };
+
 }
 
 async function createToken(phone, env) {
+
   const payload = b64(new TextEncoder().encode(JSON.stringify({
+
     phone,
+
     exp: Math.floor(Date.now() / 1000) + 30 * 86400
+
   })));
 
   const key = await crypto.subtle.importKey(
+
     "raw",
+
     new TextEncoder().encode(env.AUTH_SECRET),
+
     { name: "HMAC", hash: "SHA-256" },
+
     false,
+
     ["sign"]
+
   );
 
   const signature = await crypto.subtle.sign(
+
     "HMAC",
+
     key,
+
     new TextEncoder().encode(payload)
+
   );
 
   return payload + "." + b64(signature);
+
 }
 
 async function getUser(req, env) {
+
   try {
+
     const token = req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "");
+
     if (!token || !env.AUTH_SECRET) return null;
 
     const [payload, signature] = token.split(".");
+
     if (!payload || !signature) return null;
 
     const key = await crypto.subtle.importKey(
+
       "raw",
+
       new TextEncoder().encode(env.AUTH_SECRET),
+
       { name: "HMAC", hash: "SHA-256" },
+
       false,
+
       ["verify"]
+
     );
 
     const valid = await crypto.subtle.verify(
+
       "HMAC",
+
       key,
+
       unb64(signature),
+
       new TextEncoder().encode(payload)
+
     );
 
     if (!valid) return null;
 
     const data = JSON.parse(new TextDecoder().decode(unb64(payload)));
+
     if (data.exp < Date.now() / 1000) return null;
 
     return data;
+
   } catch {
+
     return null;
+
   }
+
 }
 
 async function adminOK(req, env) {
+
   const token =
+
     req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ||
+
     new URL(req.url).searchParams.get("token");
 
   return !!env.ADMIN_TOKEN && token === env.ADMIN_TOKEN;
+
 }
 
 /* إضافة الأعمدة الناقصة فقط دون حذف البيانات */
+
 async function addColumnIfMissing(DB, table, column, definition) {
+
   const result = await DB.prepare(`PRAGMA table_info(${table})`).all();
+
   const names = (result.results || []).map(x => x.name);
 
   if (!names.includes(column)) {
+
     await DB.prepare(
+
       `ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`
+
     ).run();
+
   }
+
 }
 
 async function ensureSchema(DB) {
+
   const tables = [
+
     `CREATE TABLE IF NOT EXISTS customer_accounts (
+
       phone TEXT PRIMARY KEY,
+
       password_hash TEXT NOT NULL,
+
       password_salt TEXT NOT NULL,
+
       name TEXT NOT NULL DEFAULT 'عميل',
+
       area TEXT DEFAULT '',
+
       address TEXT DEFAULT '',
+
       landmark TEXT DEFAULT '',
+
       points INTEGER NOT NULL DEFAULT 0,
+
       created_at TEXT DEFAULT CURRENT_TIMESTAMP
+
     )`,
 
     `CREATE TABLE IF NOT EXISTS coupons (
+
       id INTEGER PRIMARY KEY AUTOINCREMENT,
+
       code TEXT NOT NULL UNIQUE,
+
       discount_type TEXT NOT NULL DEFAULT 'fixed',
+
       discount_value REAL NOT NULL DEFAULT 0,
+
       min_subtotal REAL DEFAULT 0,
+
       max_discount REAL DEFAULT 0,
+
       usage_limit INTEGER DEFAULT 0,
+
       used_count INTEGER DEFAULT 0,
+
       active INTEGER DEFAULT 1,
+
       expires_at TEXT,
+
       created_at TEXT DEFAULT CURRENT_TIMESTAMP
+
     )`,
 
     `CREATE TABLE IF NOT EXISTS point_transactions (
+
       id INTEGER PRIMARY KEY AUTOINCREMENT,
+
       phone TEXT NOT NULL,
+
       order_id INTEGER,
+
       points INTEGER NOT NULL DEFAULT 0,
+
       description TEXT DEFAULT '',
+
       created_at TEXT DEFAULT CURRENT_TIMESTAMP
+
     )`,
 
     `CREATE TABLE IF NOT EXISTS order_extras (
+
       id INTEGER PRIMARY KEY AUTOINCREMENT,
+
       order_id INTEGER NOT NULL,
+
       coupon_code TEXT DEFAULT '',
+
       discount REAL DEFAULT 0,
+
       earned_points INTEGER DEFAULT 0
+
     )`,
 
     `CREATE TABLE IF NOT EXISTS customer_coupons (
+
       id INTEGER PRIMARY KEY AUTOINCREMENT,
+
       phone TEXT NOT NULL,
+
       coupon_id INTEGER NOT NULL,
+
+      assigned_at TEXT DEFAULT CURRENT_TIMESTAMP,
+
+      used_at TEXT,
+
       used INTEGER NOT NULL DEFAULT 0,
+
       created_at TEXT DEFAULT CURRENT_TIMESTAMP
+
     )`,
 
     `CREATE TABLE IF NOT EXISTS admin_logs (
+
       id INTEGER PRIMARY KEY AUTOINCREMENT,
+
       action TEXT NOT NULL,
+
       details TEXT DEFAULT '',
+
       created_at TEXT DEFAULT CURRENT_TIMESTAMP
+
     )`,
 
     `CREATE TABLE IF NOT EXISTS store_settings (
+
       key TEXT PRIMARY KEY,
+
       value TEXT NOT NULL
+
     )`
+
   ];
 
   for (const sql of tables) {
+
     await DB.prepare(sql).run();
+
   }
 
   const settings = [
+
     ["free_delivery_enabled", "false"],
+
     ["free_delivery_until", ""],
+
     ["free_delivery_minimum", "50"],
+
     ["delivery_fee", "15"],
+
     ["actual_delivery_cost", "0"],
+
     ["loyalty_earn_amount", "100"],
+
     ["loyalty_redeem_points", "100"],
+
     ["loyalty_redeem_value", "5"],
+
     ["tier_bronze_minimum", "500"],
+
     ["tier_silver_minimum", "1500"],
+
     ["tier_gold_minimum", "3000"]
+
   ];
 
   for (const [key, value] of settings) {
+
     await DB.prepare(
+
       "INSERT OR IGNORE INTO store_settings (key,value) VALUES (?,?)"
+
     ).bind(key, value).run();
+
   }
 
   await addColumnIfMissing(DB, "products", "active", "INTEGER NOT NULL DEFAULT 1");
+
   await addColumnIfMissing(DB, "products", "image_url", "TEXT DEFAULT ''");
+
   await addColumnIfMissing(DB, "products", "stock", "INTEGER NOT NULL DEFAULT 0");
+
   await addColumnIfMissing(DB, "products", "purchase_price", "REAL NOT NULL DEFAULT 0");
 
   await addColumnIfMissing(DB, "orders", "payment_method", "TEXT DEFAULT 'cash'");
+
   await addColumnIfMissing(DB, "orders", "deleted_at", "TEXT");
+
   await addColumnIfMissing(DB, "orders", "profit", "REAL NOT NULL DEFAULT 0");
+
   await addColumnIfMissing(DB, "orders", "product_cost", "REAL NOT NULL DEFAULT 0");
+
   await addColumnIfMissing(DB, "orders", "actual_delivery_cost", "REAL NOT NULL DEFAULT 0");
+
   await addColumnIfMissing(DB, "orders", "coupon_discount", "REAL NOT NULL DEFAULT 0");
+
   await addColumnIfMissing(DB, "orders", "points_discount", "REAL NOT NULL DEFAULT 0");
+
   await addColumnIfMissing(DB, "orders", "points_redeemed", "INTEGER NOT NULL DEFAULT 0");
 
-  /* توافق جدول القسائم مع النسخة القديمة */
+  /* توافق جدول القسائم مع الجدول الموجود عندك */
+
   await addColumnIfMissing(DB, "customer_coupons", "used", "INTEGER NOT NULL DEFAULT 0");
+
   await addColumnIfMissing(DB, "customer_coupons", "used_at", "TEXT");
+
   await addColumnIfMissing(DB, "customer_coupons", "assigned_at", "TEXT");
 
-  /* تحويل القسائم المستخدمة سابقاً من used_at إلى used */
   await DB.prepare(`
+
     UPDATE customer_coupons
+
     SET used=1
+
     WHERE used_at IS NOT NULL AND used=0
+
   `).run();
+
 }
 
 async function getSettings(DB) {
+
   const { results } = await DB.prepare(
+
     "SELECT key,value FROM store_settings"
+
   ).all();
 
   return Object.fromEntries(
+
     (results || []).map(x => [x.key, x.value])
+
   );
+
 }
 
 async function setSetting(DB, key, value) {
+
   await DB.prepare(`
+
     INSERT INTO store_settings (key,value) VALUES (?,?)
+
     ON CONFLICT(key) DO UPDATE SET value=excluded.value
+
   `).bind(key, String(value)).run();
+
 }
 
 /* حساب فئة العميل من الطلبات المكتملة فقط */
+
 async function getCustomerTier(DB, phone) {
+
   const settings = await getSettings(DB);
 
   const row = await DB.prepare(`
+
     SELECT COALESCE(SUM(
+
       subtotal -
+
       COALESCE(coupon_discount,0) -
+
       COALESCE(points_discount,0)
+
     ),0) AS spent
+
     FROM orders
+
     WHERE phone=?
+
       AND status='مكتمل'
+
       AND deleted_at IS NULL
+
   `).bind(phone).first();
 
   const spent = money(row?.spent || 0);
 
   const bronze = Number(settings.tier_bronze_minimum || 500);
+
   const silver = Number(settings.tier_silver_minimum || 1500);
+
   const gold = Number(settings.tier_gold_minimum || 3000);
 
   let tier = "عادي";
 
   if (spent >= gold) tier = "ذهبي";
+
   else if (spent >= silver) tier = "فضي";
+
   else if (spent >= bronze) tier = "برونزي";
 
   return { tier, total_spent: spent };
+
 }
 
 async function logAdmin(DB, action, details = "") {
+
   await DB.prepare(
+
     "INSERT INTO admin_logs (action,details) VALUES (?,?)"
+
   ).bind(action, String(details)).run();
+
 }
 
 /* التحقق من الكوبون */
+
 async function couponCheck(env, code, subtotal, phone = "") {
+
   if (!code) return { discount: 0, coupon: null };
 
   const normalized = String(code).trim().toUpperCase();
 
   const coupon = await env.DB.prepare(
+
     "SELECT * FROM coupons WHERE code=? AND active=1"
+
   ).bind(normalized).first();
 
   if (!coupon) throw new Error("كوبون الخصم غير صحيح");
 
   if (
+
     coupon.expires_at &&
+
     new Date(coupon.expires_at).getTime() < Date.now()
+
   ) {
+
     throw new Error("انتهت صلاحية الكوبون");
+
   }
 
   if (
+
     coupon.usage_limit > 0 &&
+
     coupon.used_count >= coupon.usage_limit
+
   ) {
+
     throw new Error("تم استنفاد استخدام الكوبون");
+
   }
 
   if (subtotal < Number(coupon.min_subtotal || 0)) {
+
     throw new Error("قيمة الطلب أقل من الحد المطلوب للكوبون");
+
   }
 
   if (phone) {
+
     const assigned = await env.DB.prepare(`
+
       SELECT id,used,used_at FROM customer_coupons
+
       WHERE coupon_id=? AND phone=?
+
       ORDER BY id DESC LIMIT 1
+
     `).bind(coupon.id, phone).first();
 
     const assignments = await env.DB.prepare(
+
       "SELECT COUNT(*) AS n FROM customer_coupons WHERE coupon_id=?"
+
     ).bind(coupon.id).first();
 
     if (Number(assignments?.n || 0) > 0 && !assigned) {
+
       throw new Error("هذا الكوبون غير مخصص لحسابك");
+
     }
 
     if (assigned && (
+
       Number(assigned.used || 0) === 1 ||
+
       !!assigned.used_at
+
     )) {
+
       throw new Error("سبق استخدام هذا الكوبون");
+
     }
+
   }
 
   let discount = coupon.discount_type === "percent"
+
     ? subtotal * Number(coupon.discount_value) / 100
+
     : Number(coupon.discount_value);
 
   if (coupon.max_discount > 0) {
+
     discount = Math.min(discount, Number(coupon.max_discount));
+
   }
 
   discount = money(Math.min(subtotal, Math.max(0, discount)));
 
   return { discount, coupon };
+
 }
 
 async function saveCustomer(DB, data, phone) {
+
   const existing = await DB.prepare(
+
     "SELECT id FROM customers WHERE phone=? ORDER BY id DESC LIMIT 1"
+
   ).bind(phone).first();
 
   if (existing) {
+
     await DB.prepare(`
+
       UPDATE customers SET
+
         name=?,area=?,address=?,landmark=?
+
       WHERE id=?
+
     `).bind(
+
       data.name || "عميل",
+
       data.area || "",
+
       data.address || "",
+
       data.landmark || "",
+
       existing.id
+
     ).run();
+
   } else {
+
     await DB.prepare(`
+
       INSERT INTO customers
+
         (name,phone,area,address,landmark)
+
       VALUES(?,?,?,?,?)
+
     `).bind(
+
       data.name || "عميل",
+
       phone,
+
       data.area || "",
+
       data.address || "",
+
       data.landmark || ""
+
     ).run();
+
   }
+
 }
 
 /* منح نقاط الطلب عند اكتماله مرة واحدة */
+
 async function awardOrderPoints(DB, order) {
+
   const previous = await DB.prepare(`
+
     SELECT id FROM point_transactions
+
     WHERE order_id=? AND description='نقاط الطلب'
+
   `).bind(order.id).first();
 
   if (previous) return 0;
 
   const settings = await getSettings(DB);
+
   const earnAmount = Number(settings.loyalty_earn_amount || 100);
 
   if (!Number.isFinite(earnAmount) || earnAmount <= 0) return 0;
 
   const eligible = Math.max(
+
     0,
+
     Number(order.subtotal || 0) -
+
     Number(order.coupon_discount || 0) -
+
     Number(order.points_discount || 0)
+
   );
 
   const points = Math.floor(eligible / earnAmount);
+
   if (points <= 0) return 0;
 
   await DB.batch([
+
     DB.prepare(
+
       "UPDATE customer_accounts SET points=points+? WHERE phone=?"
+
     ).bind(points, order.phone),
 
     DB.prepare(`
+
       INSERT INTO point_transactions
+
         (phone,order_id,points,description)
+
       VALUES(?,?,?,'نقاط الطلب')
+
     `).bind(order.phone, order.id, points)
+
   ]);
 
   return points;
-}
 
-/* عكس نقاط الطلب عند الإلغاء */
+}
+/* عكس نقاط الطلب عند الإلغاء مع منع تكرار الحركة */
 async function reverseOrderPoints(DB, order) {
   const redeemed = Number(order.points_redeemed || 0);
 
@@ -935,10 +1217,7 @@ export default {
           }, 400);
         }
 
-        /*
-          حجز النقاط قبل إنشاء الطلب.
-          هذا يمنع تسجيل عملية استبدال إذا لم يعد الرصيد كافياً.
-        */
+        /* حجز النقاط قبل إنشاء الطلب */
         let pointsReserved = false;
 
         if (redeemPoints > 0) {
@@ -1022,7 +1301,7 @@ export default {
 
           const assigned = await env.DB.prepare(`
             SELECT id FROM customer_coupons
-            WHERE coupon_id=? AND phone=? AND used=0
+            WHERE coupon_id=? AND phone=? AND used=0 AND used_at IS NULL
             ORDER BY id DESC LIMIT 1
           `).bind(coupon.id, auth.phone).first();
 
@@ -1030,7 +1309,7 @@ export default {
             await env.DB.prepare(`
               UPDATE customer_coupons
               SET used=1,used_at=CURRENT_TIMESTAMP
-              WHERE id=?
+              WHERE id=? AND used=0 AND used_at IS NULL
             `).bind(assigned.id).run();
           }
         }
@@ -1099,8 +1378,7 @@ export default {
 
         return new Response(object.body, { headers });
       }
-
-      /* واجهات الإدارة */
+            /* واجهات الإدارة */
       if (path.startsWith("/api/admin/")) {
         if (!(await adminOK(request, env))) {
           return json({ error: "غير مصرح. تحقق من رمز الإدارة." }, 401);
@@ -1204,6 +1482,20 @@ export default {
             return json({
               error: "لا يمكن تحويل طلب ملغي إلى مكتمل مباشرة"
             }, 400);
+          }
+
+          /* منع إعادة إكمال طلب سبق عكس نقاطه عند الإلغاء */
+          if (d.status === "مكتمل" && order.status !== "مكتمل") {
+            const reversed = await env.DB.prepare(`
+              SELECT id FROM point_transactions
+              WHERE order_id=? AND description='عكس نقاط الطلب'
+            `).bind(id).first();
+
+            if (reversed) {
+              return json({
+                error: "هذا الطلب سبق إلغاؤه وعكس نقاطه، لا يمكن إكماله مرة أخرى"
+              }, 400);
+            }
           }
 
           await env.DB.prepare(
@@ -1426,29 +1718,26 @@ export default {
             return json({ error: "أدخل عدد نقاط صحيحاً" }, 400);
           }
 
-          const customer = await env.DB.prepare(
-            "SELECT points FROM customer_accounts WHERE phone=?"
-          ).bind(phone).first();
+          const result = await env.DB.prepare(`
+            UPDATE customer_accounts
+            SET points=points+?
+            WHERE phone=? AND points+?>=0
+          `).bind(points, phone, points).run();
 
-          if (!customer) return json({ error: "العميل غير موجود" }, 404);
+          if (!result.meta || result.meta.changes !== 1) {
+            const customer = await env.DB.prepare(
+              "SELECT phone FROM customer_accounts WHERE phone=?"
+            ).bind(phone).first();
 
-          if (Number(customer.points) + points < 0) {
+            if (!customer) return json({ error: "العميل غير موجود" }, 404);
             return json({ error: "لا يمكن أن يصبح رصيد النقاط سالباً" }, 400);
           }
 
-          await env.DB.batch([
-            env.DB.prepare(`
-              UPDATE customer_accounts
-              SET points=points+?
-              WHERE phone=? AND points+?>=0
-            `).bind(points, phone, points),
-
-            env.DB.prepare(`
-              INSERT INTO point_transactions
-                (phone,points,description)
-              VALUES(?,?,?)
-            `).bind(phone, points, d.description || "تعديل نقاط من الإدارة")
-          ]);
+          await env.DB.prepare(`
+            INSERT INTO point_transactions
+              (phone,points,description)
+            VALUES(?,?,?)
+          `).bind(phone, points, d.description || "تعديل نقاط من الإدارة").run();
 
           await logAdmin(env.DB, "تعديل نقاط عميل", `${phone}: ${points}`);
 
@@ -1478,8 +1767,9 @@ export default {
           }
 
           await env.DB.prepare(`
-            INSERT INTO customer_coupons (phone,coupon_id,used)
-            VALUES(?,?,0)
+            INSERT INTO customer_coupons
+              (phone,coupon_id,used,assigned_at)
+            VALUES(?,?,0,CURRENT_TIMESTAMP)
           `).bind(phone, coupon.id).run();
 
           await logAdmin(env.DB, "منح كوبون", `${phone}: ${d.code}`);
