@@ -539,3 +539,48 @@ export default {
     }
   }
 };
+
+        // تعديل صنف موجود
+        if (path.startsWith("/api/admin/products/") && request.method === "PUT") {
+          const id = Number(path.split("/").pop());
+          const d = await body(request);
+
+          if (!Number.isInteger(id) || id <= 0)
+            return json({ error: "رقم الصنف غير صحيح" }, 400);
+
+          if (!d.name || !Number.isFinite(Number(d.price)))
+            return json({ error: "اسم المنتج والسعر مطلوبان" }, 400);
+
+          const existing = await env.DB.prepare(
+            "SELECT id FROM products WHERE id=?"
+          ).bind(id).first();
+
+          if (!existing)
+            return json({ error: "الصنف غير موجود" }, 404);
+
+          await env.DB.prepare(`UPDATE products SET
+            name=?, description=?, category=?, price=?,
+            old_price=?, image_url=?, stock=?,
+            is_offer=?, is_best_seller=?, active=?
+            WHERE id=?`)
+            .bind(
+              d.name,
+              d.description || "",
+              d.category || "عام",
+              Number(d.price),
+              d.old_price ? Number(d.old_price) : null,
+              d.image_url || "",
+              Number(d.stock || 0),
+              d.is_offer ? 1 : 0,
+              d.is_best_seller ? 1 : 0,
+              d.active === false ? 0 : 1,
+              id
+            ).run();
+
+          return json({
+            ok: true,
+            message: "تم تعديل الصنف بنجاح",
+            id
+          });
+        }
+
