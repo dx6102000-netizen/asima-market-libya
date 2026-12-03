@@ -1,0 +1,21 @@
+name = "asima-market-libya"
+main = "index.js"
+compatibility_date = "2026-12-03"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "asima-market-db"
+database_id = "8c4f6114-1161-488d-861a-8de889091319"
+
+[vars]
+STORE_NAME = "العاصمة ماركت - ليبيا"
+WHATSAPP_NUMBER = "0945000537"
+DELIVERY_FEE = "15"
+FREE_DELIVERY_MINIMUM = "50"
+FREE_DELIVERY_ENABLED = "false"
+CURRENCY = "د.ل"
