@@ -1,4 +1,3 @@
-
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS",
@@ -24,6 +23,7 @@ const whatsappNumber = p => {
   return n;
 };
 
+/* ترميز كلمات السر والرموز */
 const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)))
   .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
@@ -31,6 +31,21 @@ const unb64 = s => Uint8Array.from(
   atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - s.length % 4) % 4)),
   c => c.charCodeAt(0)
 );
+
+/* ترميز الصور بصيغة Base64 التي يقبلها GitHub */
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunkSize = 0x8000;
+
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(
+      ...bytes.subarray(i, i + chunkSize)
+    );
+  }
+
+  return btoa(binary);
+}
 
 async function passwordHash(password, salt) {
   const key = await crypto.subtle.importKey(
@@ -772,10 +787,10 @@ export default {
         });
       }
 
-      /* عرض الصور من R2 */
+      /* عرض الصور القديمة من R2 إذا كان مربوطاً */
       if (path.startsWith("/images/") && request.method === "GET") {
         if (!env.IMAGES) {
-          return json({ error: "تخزين الصور غير مربوط" }, 503);
+          return json({ error: "الصورة القديمة غير متاحة في R2" }, 503);
         }
 
         const key = decodeURIComponent(path.slice("/images/".length));
@@ -921,7 +936,7 @@ export default {
           });
         }
 
-        /* إخفاء منتج */
+        /* إخفاء منتج دون حذفه */
         if (path.startsWith("/api/admin/products/") && request.method === "DELETE") {
           const id = Number(path.split("/").pop());
 
@@ -939,11 +954,11 @@ export default {
           });
         }
 
-        /* رفع صورة منتج إلى R2 */
+        /* رفع صورة منتج إلى GitHub */
         if (path === "/api/admin/images" && request.method === "POST") {
-          if (!env.IMAGES) {
+          if (!env.GITHUB_TOKEN || !env.GITHUB_REPO) {
             return json({
-              error: "ربط تخزين الصور IMAGES غير موجود"
+              error: "إعدادات GitHub غير مكتملة"
             }, 503);
           }
 
@@ -954,20 +969,14 @@ export default {
             return json({ error: "اختر صورة أولاً" }, 400);
           }
 
-          if (!file.type || !file.type.startsWith("image/")) {
-            return json({ error: "الملف المختار ليس صورة" }, 400);
-          }
-
-          if (file.size > 5 * 1024 * 1024) {
-            return json({ error: "حجم الصورة يجب ألا يتجاوز 5 ميجابايت" }, 400);
-          }
-
-          const ext = ({
+          const allowedTypes = {
             "image/jpeg": "jpg",
             "image/png": "png",
             "image/webp": "webp",
             "image/gif": "gif"
-          })[file.type];
+          };
+
+          const ext = allowedTypes[file.type];
 
           if (!ext) {
             return json({
@@ -975,18 +984,64 @@ export default {
             }, 400);
           }
 
-          const key = `products/${crypto.randomUUID()}.${ext}`;
+          if (file.size > 5 * 1024 * 1024) {
+            return json({
+              error: "حجم الصورة يجب ألا يتجاوز 5 ميجابايت"
+            }, 400);
+          }
 
-          await env.IMAGES.put(key, await file.arrayBuffer(), {
-            httpMetadata: {
-              contentType: file.type
+          const repo = String(env.GITHUB_REPO).trim();
+
+          if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
+            return json({
+              error: "قيمة GITHUB_REPO غير صحيحة"
+            }, 500);
+          }
+
+          const imagePath =
+            `public/uploads/products/${crypto.randomUUID()}.${ext}`;
+
+          const content = arrayBufferToBase64(
+            await file.arrayBuffer()
+          );
+
+          const apiPath = imagePath
+            .split("/")
+            .map(encodeURIComponent)
+            .join("/");
+
+          const githubResponse = await fetch(
+            `https://api.github.com/repos/${repo}/contents/${apiPath}`,
+            {
+              method: "PUT",
+              headers: {
+                "Authorization": `Bearer ${env.GITHUB_TOKEN}`,
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+                "User-Agent": "asima-market-libya",
+                "Content-Type": "application/json"
+              },
+              body: JSON.stringify({
+                message: "Upload product image",
+                content,
+                branch: "main"
+              })
             }
-          });
+          );
+
+          if (!githubResponse.ok) {
+            const errorText = await githubResponse.text();
+
+            return json({
+              error: "فشل رفع الصورة إلى GitHub",
+              detail: errorText.slice(0, 500)
+            }, 502);
+          }
 
           return json({
             ok: true,
-            key,
-            image_url: `/images/${key}`
+            image_url:
+              `https://raw.githubusercontent.com/${repo}/main/${imagePath}`
           }, 201);
         }
 
