@@ -1,3 +1,4 @@
+
 <!doctype html>
 <html lang="ar" dir="rtl">
 <head>
@@ -17,8 +18,9 @@ h1{font-size:22px;margin:0 0 5px}
 .tools{display:flex;gap:8px;margin-top:14px}
 input,select,textarea,button{font:inherit;border-radius:12px;padding:12px;border:1px solid #ddd}
 input,select,textarea{width:100%;background:white}
-.tools input{flex:1}
+.tools input{flex:1;min-width:0}
 button{background:var(--green);color:white;border:0;cursor:pointer}
+button:disabled{opacity:.55;cursor:not-allowed}
 .gold{background:var(--gold);color:#222}
 main{padding:16px}
 .chips{display:flex;gap:8px;overflow:auto;padding:8px 0 16px}
@@ -60,6 +62,10 @@ label{display:block;font-size:13px;margin:10px 0 5px}
 .coupon-row button{white-space:nowrap}
 .checkline{display:flex;align-items:center;gap:8px;margin:12px 0}
 .checkline input{width:auto}
+.status-message{font-size:13px;margin:8px 0}
+.success{color:#24713c}
+.error{color:#b3261e}
+.product button{margin-top:9px}
 @media(min-width:650px){
 .grid{grid-template-columns:repeat(4,minmax(0,1fr))}
 .product img{height:150px}
@@ -74,8 +80,8 @@ label{display:block;font-size:13px;margin:10px 0 5px}
 <h1 id="store">العاصمة ماركت</h1>
 <div class="sub">تسوّق احتياجاتك اليومية بسهولة – بنغازي، ليبيا</div>
 <div class="tools">
-<input id="search" placeholder="ابحث عن منتج...">
-<button class="gold" onclick="document.querySelector('#cart').scrollIntoView({behavior:'smooth'})">
+<input id="search" placeholder="ابحث عن منتج..." autocomplete="off">
+<button class="gold" type="button" onclick="document.querySelector('#cart').scrollIntoView({behavior:'smooth'})">
 السلة <span id="count">0</span>
 </button>
 </div>
@@ -96,20 +102,26 @@ label{display:block;font-size:13px;margin:10px 0 5px}
 </div>
 
 <form id="authForm">
+<div id="registerNameBox" class="hidden">
+<label>الاسم الكامل</label>
+<input name="name" id="registerName" placeholder="اكتب اسمك الكامل">
+</div>
+
 <label>رقم الهاتف</label>
-<input name="phone" type="tel" placeholder="09xxxxxxxx" required>
+<input name="phone" type="tel" placeholder="09xxxxxxxx" required autocomplete="tel">
 
 <label>كلمة السر</label>
-<input name="password" type="password" placeholder="أدخل كلمة السر" required>
+<input name="password" type="password" placeholder="أدخل كلمة السر" required autocomplete="current-password">
 
 <button type="submit" id="authButton" style="width:100%;margin-top:12px">دخول</button>
 </form>
-<p id="authMessage" class="muted"></p>
+<p id="authMessage" class="status-message muted"></p>
 </div>
 
 <div id="loggedIn" class="hidden">
 <div class="account">
 <strong>مرحباً بك في العاصمة ماركت ❤️</strong>
+<p id="customerName"></p>
 <p id="customerPhone"></p>
 <p>تصنيفك: <span id="customerTier" class="tier tier-normal">عادي</span></p>
 <p>نقاطك: <strong id="customerPoints">0</strong> نقطة</p>
@@ -118,6 +130,7 @@ label{display:block;font-size:13px;margin:10px 0 5px}
 <strong>مكافآت العاصمة ماركت 🎁</strong>
 <p class="muted">اجمع النقاط مع مشترياتك واستبدلها بخصومات على طلباتك.</p>
 <p id="pointsRule" class="muted">كل 100 نقطة = خصم 5 د.ل</p>
+<p id="redeemInfo" class="muted"></p>
 <div id="pointsHistory" class="history">
 <p class="muted">سجل النقاط سيظهر هنا.</p>
 </div>
@@ -154,16 +167,15 @@ label{display:block;font-size:13px;margin:10px 0 5px}
 <label>كود الخصم</label>
 <div class="coupon-row">
 <input id="couponCode" placeholder="أدخل كود الكوبون">
-<button type="button" onclick="checkCoupon()">تحقق</button>
+<button type="button" id="couponButton" onclick="checkCoupon()">تحقق</button>
 </div>
-<p id="couponMessage" class="muted"></p>
+<p id="couponMessage" class="status-message muted"></p>
 
 <div class="checkline">
 <input type="checkbox" id="redeemPoints">
 <label for="redeemPoints" style="margin:0">استخدام نقاطي للحصول على خصم</label>
 </div>
-
-<p id="redeemInfo" class="muted"></p>
+<p id="redeemInfoCart" class="muted"></p>
 </div>
 
 <div class="row">
@@ -193,10 +205,10 @@ label{display:block;font-size:13px;margin:10px 0 5px}
 <form id="orderForm">
 
 <label>الاسم الكامل</label>
-<input name="name" required>
+<input name="name" required autocomplete="name">
 
 <label>رقم الهاتف</label>
-<input name="phone" type="tel" required placeholder="09xxxxxxxx">
+<input name="phone" type="tel" required placeholder="09xxxxxxxx" autocomplete="tel">
 
 <label>المنطقة داخل بنغازي</label>
 <input name="area" placeholder="مثال: البركة">
@@ -222,13 +234,13 @@ label{display:block;font-size:13px;margin:10px 0 5px}
 <label>ملاحظات</label>
 <textarea name="notes" rows="2"></textarea>
 
-<button class="gold" style="width:100%;margin-top:12px" type="submit">
+<button class="gold" id="submitOrderButton" style="width:100%;margin-top:12px" type="submit">
 تأكيد الطلب عبر واتساب
 </button>
 
 </form>
 
-<p class="muted" id="orderMessage"></p>
+<p class="status-message muted" id="orderMessage"></p>
 </section>
 
 <footer class="muted" style="text-align:center;padding:20px">
@@ -250,6 +262,7 @@ let authMode='login';
 let coupon=null;
 let couponChecked=false;
 let pointsData={points:0,history:[]};
+let loadingOrder=false;
 
 const money=n=>Number(n||0).toFixed(2)+" د.ل";
 
@@ -265,20 +278,49 @@ return String(s??'').replace(/[&<>"']/g,c=>({
 
 async function request(path,options={}){
 const headers={...options.headers};
+
 if(authToken)headers.Authorization='Bearer '+authToken;
 
 const r=await fetch(path,{...options,headers});
-const d=await r.json();
 
-if(!r.ok)throw Error(d.error||'حدث خطأ');
+let d={};
+
+try{
+d=await r.json();
+}catch(e){
+throw Error('استجابة الخادم غير مفهومة');
+}
+
+if(!r.ok)throw Error(d.error||d.message||'حدث خطأ');
+
 return d;
+}
+
+async function getJSON(path){
+const r=await fetch(path);
+
+if(!r.ok)throw Error('تعذر تحميل البيانات');
+
+return await r.json();
+}
+
+function setMessage(selector,message,type='muted'){
+const el=$(selector);
+el.textContent=message;
+el.className='status-message '+type;
 }
 
 function showAuth(mode){
 authMode=mode;
+
 $('#loginTab').classList.toggle('active',mode==='login');
 $('#registerTab').classList.toggle('active',mode==='register');
+
 $('#authButton').textContent=mode==='login'?'دخول':'إنشاء حساب';
+$('#registerNameBox').classList.toggle('hidden',mode!=='register');
+
+$('#registerName').required=mode==='register';
+
 $('#authMessage').textContent='';
 }
 
@@ -302,14 +344,22 @@ $('#loggedOut').classList.toggle('hidden',!!customer);
 $('#loggedIn').classList.toggle('hidden',!customer);
 
 if(customer){
-$('#customerPhone').textContent='رقم الهاتف: '+customer.phone;
-$('#customerPoints').textContent=customer.points||pointsData.points||0;
+$('#customerName').textContent='الاسم: '+(customer.name||'');
+$('#customerPhone').textContent='رقم الهاتف: '+(customer.phone||'');
 
-let tier=tierInfo(customer.tier||customer.level||customer.customer_tier);
+const tier=tierInfo(
+customer.tier||customer.level||customer.customer_tier
+);
+
 $('#customerTier').textContent=tier.name;
 $('#customerTier').className='tier '+tier.className;
 
+$('#customerPoints').textContent=Number(
+pointsData.points??customer.points??0
+);
+
 const f=$('#orderForm');
+
 f.elements.name.value=customer.name==='عميل'?'':customer.name||'';
 f.elements.phone.value=customer.phone||'';
 f.elements.area.value=customer.area||'';
@@ -322,19 +372,26 @@ async function loadPoints(){
 if(!authToken)return;
 
 try{
-let d=await request('/api/account/points');
+const d=await request('/api/account/points');
+
 pointsData=d;
-let balance=Number(d.points??customer?.points??0);
+
+const balance=Number(d.points??customer?.points??0);
 
 $('#customerPoints').textContent=balance;
-$('#redeemInfo').textContent=
-`رصيدك الحالي ${balance} نقطة.`;
 
-let history=Array.isArray(d.history)?d.history:[];
+const step=Number(config.loyaltyRedeemPoints||100);
+const value=Number(config.loyaltyRedeemValue||5);
+
+$('#redeemInfo').textContent=
+`رصيدك الحالي ${balance} نقطة. كل ${step} نقطة تمنحك خصماً بقيمة ${value} د.ل عند الاستبدال.`;
+
+const history=Array.isArray(d.history)?d.history:
+Array.isArray(d.transactions)?d.transactions:[];
 
 $('#pointsHistory').innerHTML=history.length?
 '<strong>سجل النقاط</strong>'+
-history.slice(0,10).map(x=>`
+history.slice(0,15).map(x=>`
 <div class="history-item">
 <span>${esc(x.description||x.reason||'حركة نقاط')}</span>
 <strong>${Number(x.points)>0?'+':''}${esc(x.points)}</strong>
@@ -343,18 +400,27 @@ history.slice(0,10).map(x=>`
 :'<p class="muted">لا توجد حركات نقاط حتى الآن.</p>';
 
 }catch(e){
-$('#pointsHistory').innerHTML='<p class="muted">تعذر تحميل سجل النقاط.</p>';
+$('#pointsHistory').innerHTML=
+'<p class="muted">تعذر تحميل سجل النقاط.</p>';
 }
 }
 
 async function loadCustomer(){
-if(!authToken)return;
+if(!authToken){
+customer=null;
+showAccount();
+return;
+}
 
 try{
-customer=await request('/api/auth/me');
-if(customer.user)customer=customer.user;
+const d=await request('/api/auth/me');
+
+customer=d.user||d.customer||d;
+
 showAccount();
+
 await loadPoints();
+
 }catch(e){
 authToken='';
 customer=null;
@@ -369,14 +435,19 @@ e.preventDefault();
 const f=e.target;
 const d=Object.fromEntries(new FormData(f));
 
-$('#authMessage').textContent='جارٍ التحقق...';
+if(authMode==='register'&&!String(d.name||'').trim()){
+setMessage('#authMessage','اكتب اسمك الكامل أولاً.','error');
+return;
+}
+
+setMessage('#authMessage','جارٍ التحقق...');
+
+$('#authButton').disabled=true;
 
 try{
 const path=authMode==='login'
 ?'/api/auth/login'
 :'/api/auth/register';
-
-if(authMode==='register')d.name='عميل';
 
 const out=await request(path,{
 method:'POST',
@@ -384,24 +455,32 @@ headers:{'Content-Type':'application/json'},
 body:JSON.stringify(d)
 });
 
+if(!out.token)throw Error('لم يتم استلام رمز تسجيل الدخول');
+
 authToken=out.token;
+
 localStorage.setItem('asima_customer_token',authToken);
 
-customer=out.user||null;
+customer=out.user||out.customer||null;
 
 if(!customer)await loadCustomer();
 
 showAccount();
+
 await loadPoints();
 
-$('#authMessage').textContent=authMode==='register'
-?'تم تسجيلك بنجاح ❤️'
-:'تم تسجيل الدخول بنجاح';
+setMessage(
+'#authMessage',
+authMode==='register'?'تم إنشاء حسابك بنجاح ❤️':'تم تسجيل الدخول بنجاح ❤️',
+'success'
+);
 
 f.reset();
 
 }catch(err){
-$('#authMessage').textContent=err.message;
+setMessage('#authMessage',err.message,'error');
+}finally{
+$('#authButton').disabled=false;
 }
 };
 
@@ -410,36 +489,46 @@ authToken='';
 customer=null;
 coupon=null;
 couponChecked=false;
+pointsData={points:0,history:[]};
+
 localStorage.removeItem('asima_customer_token');
+
+$('#redeemPoints').checked=false;
+
 showAccount();
 drawCart();
-$('#authMessage').textContent='تم تسجيل الخروج';
+
+setMessage('#authMessage','تم تسجيل الخروج بنجاح.','success');
 }
 
 async function init(){
 try{
-config=await fetch('/api/config').then(r=>r.json());
+config=await getJSON('/api/config');
 
 $('#store').textContent=config.storeName||'العاصمة ماركت';
 
-let earn=Number(config.loyaltyEarnAmount||100);
-let redeem=Number(config.loyaltyRedeemPoints||100);
-let value=Number(config.loyaltyRedeemValue||5);
+const earn=Number(config.loyaltyEarnAmount||100);
+const redeem=Number(config.loyaltyRedeemPoints||100);
+const value=Number(config.loyaltyRedeemValue||5);
 
 $('#pointsRule').textContent=
 `كل ${earn} د.ل مشتريات تمنحك نقطة، وكل ${redeem} نقطة = خصم ${value} د.ل.`;
 
-$('#deliveryInfo').textContent=
-`رسوم التوصيل ${money(config.deliveryFee)}. التوصيل المجاني: ${config.freeDeliveryEnabled?'مفعّل':'غير مفعّل'}.`;
+updateDeliveryInfo();
 
-let cats=await fetch('/api/categories').then(r=>r.json());
+const catsData=await getJSON('/api/categories');
 
-$('#categories').innerHTML=cats.map(c=>
-`<button class="${c==='الكل'?'active':''}" data-cat="${esc(c)}">${esc(c)}</button>`
+const cats=Array.isArray(catsData)?catsData:
+Array.isArray(catsData.categories)?catsData.categories:[];
+
+const allCats=['الكل',...cats.filter(c=>c!=='الكل')];
+
+$('#categories').innerHTML=allCats.map(c=>
+`<button type="button" class="${c==='الكل'?'active':''}" data-cat="${esc(c)}">${esc(c)}</button>`
 ).join('');
 
 $('#categories').onclick=e=>{
-let b=e.target.closest('button');
+const b=e.target.closest('button');
 if(!b)return;
 
 category=b.dataset.cat;
@@ -453,7 +542,17 @@ load();
 $('#search').oninput=load;
 
 $('#redeemPoints').onchange=drawCart;
-$('#fulfillment').onchange=drawCart;
+$('#fulfillment').onchange=()=>{
+updateDeliveryInfo();
+drawCart();
+};
+
+$('#couponCode').addEventListener('input',()=>{
+coupon=null;
+couponChecked=false;
+$('#couponMessage').textContent='';
+drawCart();
+});
 
 await loadCustomer();
 await load();
@@ -461,65 +560,106 @@ await load();
 }catch(e){
 $('#products').innerHTML=
 '<div class="empty">تعذر الاتصال بالخادم. تأكد من إعداد قاعدة البيانات ونشر التطبيق.</div>';
+
+console.error(e);
 }
 }
 
+function updateDeliveryInfo(){
+const fee=Number(config.deliveryFee||0);
+const enabled=config.freeDeliveryEnabled===true||
+config.freeDeliveryEnabled===1||
+config.freeDeliveryEnabled==='true';
+
+const minimum=Number(config.freeDeliveryMinimum||50);
+
+$('#deliveryInfo').textContent=enabled?
+`رسوم التوصيل ${money(fee)}. التوصيل مجاني للطلبات التي تبلغ ${money(minimum)} أو أكثر خلال فترة العرض.`
+:`رسوم التوصيل ${money(fee)}.`;
+}
+
 async function load(){
-let p=new URLSearchParams({
+try{
+const p=new URLSearchParams({
 q:$('#search').value,
 category
 });
 
-products=await fetch('/api/products?'+p).then(r=>r.json());
+const data=await getJSON('/api/products?'+p);
+
+products=Array.isArray(data)?data:
+Array.isArray(data.products)?data.products:[];
 
 $('#resultCount').textContent=products.length+' منتج';
 
 $('#products').innerHTML=products.length?
 products.map(x=>`
 <article class="product">
-<img src="${esc(x.image_url||'https://placehold.co/400x300?text=Market')}" alt="${esc(x.name)}">
+<img src="${esc(x.image_url||'https://placehold.co/400x300?text=Market')}" alt="${esc(x.name)}" loading="lazy">
 <h3>${esc(x.name)}</h3>
 <div class="price">
 ${money(x.price)}
 ${x.old_price?`<span class="old">${money(x.old_price)}</span>`:''}
 </div>
-<button style="width:100%;margin-top:9px" onclick="add(${x.id})">أضف للسلة</button>
+<button type="button" style="width:100%" onclick="add(${Number(x.id)})">أضف للسلة</button>
 </article>
 `).join('')
 :'<div class="empty">لا توجد منتجات حالياً.</div>';
 
 drawCart();
+
+}catch(e){
+$('#products').innerHTML=
+'<div class="empty">تعذر تحميل المنتجات. حاول تحديث الصفحة.</div>';
+}
 }
 
 function add(id){
+const p=products.find(x=>Number(x.id)===Number(id));
+if(!p)return;
+
 cart[id]=(cart[id]||0)+1;
+
+coupon=null;
+couponChecked=false;
+$('#couponMessage').textContent='';
+
 drawCart();
 }
 
 function change(id,d){
 cart[id]=(cart[id]||0)+d;
+
 if(cart[id]<=0)delete cart[id];
+
+coupon=null;
+couponChecked=false;
+$('#couponMessage').textContent='';
+
 drawCart();
 }
 
 function cartSubtotal(){
 return Object.entries(cart).reduce((sum,[id,q])=>{
-let p=products.find(x=>x.id==id);
+const p=products.find(x=>Number(x.id)===Number(id));
 return sum+(p?Number(p.price)*q:0);
 },0);
 }
 
 function getRedeem(){
-if(!customer||!$('#redeemPoints').checked)return {points:0,discount:0};
+if(!customer||!$('#redeemPoints').checked)
+return {points:0,discount:0};
 
-let balance=Number(pointsData.points??customer.points??0);
-let step=Number(config.loyaltyRedeemPoints||100);
-let value=Number(config.loyaltyRedeemValue||5);
-let subtotal=cartSubtotal();
+const balance=Number(pointsData.points??customer.points??0);
+const step=Number(config.loyaltyRedeemPoints||100);
+const value=Number(config.loyaltyRedeemValue||5);
+const subtotal=cartSubtotal();
 
-let units=Math.floor(balance/step);
-let maxUnits=Math.floor(subtotal/value);
-let count=Math.min(units,maxUnits);
+if(step<=0||value<=0)return {points:0,discount:0};
+
+const units=Math.floor(balance/step);
+const maxUnits=Math.floor(subtotal/value);
+const count=Math.min(units,maxUnits);
 
 return {
 points:count*step,
@@ -527,15 +667,31 @@ discount:count*value
 };
 }
 
+function getDeliveryFee(sub){
+if($('#fulfillment').value==='pickup')return 0;
+
+let fee=Number(config.deliveryFee||0);
+
+const enabled=config.freeDeliveryEnabled===true||
+config.freeDeliveryEnabled===1||
+config.freeDeliveryEnabled==='true';
+
+const minimum=Number(config.freeDeliveryMinimum||50);
+
+if(enabled&&sub>=minimum)fee=0;
+
+return fee;
+}
+
 function drawCart(){
-let items=Object.entries(cart).map(([id,q])=>({
-p:products.find(x=>x.id==id),
+const items=Object.entries(cart).map(([id,q])=>({
+p:products.find(x=>Number(x.id)===Number(id)),
 q
 })).filter(x=>x.p);
 
 $('#count').textContent=items.reduce((a,x)=>a+x.q,0);
 
-let sub=cartSubtotal();
+const sub=cartSubtotal();
 
 $('#subtotal').textContent=money(sub);
 
@@ -547,121 +703,168 @@ ${esc(p.name)}<br>
 <span class="muted">${money(p.price)} × ${q}</span>
 </div>
 <div class="qty">
-<button onclick="change(${p.id},-1)">−</button>
+<button type="button" onclick="change(${Number(p.id)},-1)">−</button>
 ${q}
-<button onclick="change(${p.id},1)">+</button>
+<button type="button" onclick="change(${Number(p.id)},1)">+</button>
 </div>
 </div>
 `).join('')
 :'السلة فارغة حالياً';
 
-let redeem=getRedeem();
-let fee=0;
+const redeem=getRedeem();
+const fee=getDeliveryFee(sub);
 
-if($('#fulfillment')?.value!=='pickup'){
-fee=Number(config.deliveryFee||0);
+let couponDiscount=couponChecked&&coupon?
+Number(coupon.discount||0):0;
 
-let freeEnabled=!!config.freeDeliveryEnabled;
-let minimum=Number(config.freeDeliveryMinimum||50);
+couponDiscount=Math.min(
+couponDiscount,
+Math.max(0,sub-redeem.discount)
+);
 
-if(freeEnabled&&sub>=minimum)fee=0;
-}
-
-let couponDiscount=couponChecked&&coupon?Number(coupon.discount||0):0;
-
-couponDiscount=Math.min(couponDiscount,Math.max(0,sub-redeem.discount));
-
-let total=Math.max(0,sub-couponDiscount-redeem.discount+fee);
+const total=Math.max(
+0,
+sub-couponDiscount-redeem.discount+fee
+);
 
 $('#couponDiscount').textContent=money(couponDiscount);
 $('#pointsDiscount').textContent=money(redeem.discount);
 $('#deliveryFee').textContent=money(fee);
 $('#grandTotal').textContent=money(total);
 
-$('#redeemInfo').textContent=customer?
-`رصيدك ${pointsData.points??customer.points??0} نقطة. الخصم المتاح حالياً ${money(redeem.discount)}.`
+const balance=Number(pointsData.points??customer?.points??0);
+
+$('#redeemInfoCart').textContent=customer?
+`رصيدك ${balance} نقطة. الخصم المحسوب حالياً ${money(redeem.discount)}.`
 :'سجّل الدخول لاستخدام نقاطك.';
+
+$('#redeemPoints').disabled=!customer||balance<=0;
 }
 
 async function checkCoupon(){
-let code=$('#couponCode').value.trim();
+const code=$('#couponCode').value.trim();
 
 if(!code){
-$('#couponMessage').textContent='أدخل كود الكوبون أولاً.';
+setMessage('#couponMessage','أدخل كود الكوبون أولاً.','error');
 return;
 }
 
 if(!authToken||!customer){
-$('#couponMessage').textContent='سجّل الدخول للتحقق من الكوبون.';
+setMessage('#couponMessage','سجّل الدخول للتحقق من الكوبون.','error');
 return;
 }
 
-$('#couponMessage').textContent='جارٍ التحقق من الكوبون...';
+if(cartSubtotal()<=0){
+setMessage('#couponMessage','أضف منتجات للسلة أولاً.','error');
+return;
+}
+
+$('#couponButton').disabled=true;
+
+setMessage('#couponMessage','جارٍ التحقق من الكوبون...');
 
 try{
-let d=await request('/api/coupons/check',{
+const d=await request('/api/coupons/check',{
 method:'POST',
 headers:{'Content-Type':'application/json'},
-body:JSON.stringify({code})
+body:JSON.stringify({
+code,
+subtotal:cartSubtotal()
+})
 });
 
 if(d.valid===false||d.ok===false){
-coupon=null;
-couponChecked=false;
 throw Error(d.error||d.message||'الكوبون غير صالح');
+}
+
+const discount=Number(
+d.discount??d.discount_amount??d.amount??0
+);
+
+if(discount<=0){
+throw Error(d.message||'لم يتم الحصول على قيمة خصم لهذا الكوبون');
 }
 
 coupon={
 code,
-discount:Number(d.discount||d.discount_amount||0)
+discount
 };
 
 couponChecked=true;
 
-$('#couponMessage').textContent=
-d.message||'تم قبول الكوبون بنجاح ❤️';
+setMessage(
+'#couponMessage',
+d.message||'تم قبول الكوبون بنجاح ❤️',
+'success'
+);
 
 drawCart();
 
 }catch(e){
 coupon=null;
 couponChecked=false;
-$('#couponMessage').textContent=e.message;
+
+setMessage('#couponMessage',e.message,'error');
+
 drawCart();
+
+}finally{
+$('#couponButton').disabled=false;
 }
 }
 
 $('#orderForm').onsubmit=async e=>{
 e.preventDefault();
 
+if(loadingOrder)return;
+
 if(!authToken||!customer){
-$('#orderMessage').textContent='سجّل الدخول أو أنشئ حساباً أولاً لإتمام الطلب.';
+setMessage(
+'#orderMessage',
+'سجّل الدخول أو أنشئ حساباً أولاً لإتمام الطلب.',
+'error'
+);
+
 $('#accountPanel').scrollIntoView({behavior:'smooth'});
 return;
 }
 
-let items=Object.entries(cart).map(([id,quantity])=>({
+const items=Object.entries(cart).map(([id,quantity])=>({
 id:Number(id),
-quantity
+quantity:Number(quantity)
 }));
 
 if(!items.length){
-$('#orderMessage').textContent='أضف منتجات للسلة أولاً';
+setMessage('#orderMessage','أضف منتجات للسلة أولاً.','error');
 return;
 }
 
-let d=Object.fromEntries(new FormData(e.target));
+const form=e.target;
+const d=Object.fromEntries(new FormData(form));
 
-let redeem=getRedeem();
+if(!String(d.name||'').trim()||!String(d.phone||'').trim()||!String(d.address||'').trim()){
+setMessage('#orderMessage','تأكد من إدخال الاسم والهاتف والعنوان.','error');
+return;
+}
+
+if(d.fulfillment==='delivery'&&!String(d.area||'').trim()){
+setMessage('#orderMessage','أدخل المنطقة حتى نتمكن من توصيل طلبك.','error');
+return;
+}
+
+const redeem=getRedeem();
 
 d.items=items;
 d.coupon=couponChecked&&coupon?coupon.code:'';
 d.redeem_points=redeem.points;
 
-$('#orderMessage').textContent='جارٍ تسجيل الطلب...';
+loadingOrder=true;
+$('#submitOrderButton').disabled=true;
+$('#submitOrderButton').textContent='جارٍ تسجيل الطلب...';
+
+setMessage('#orderMessage','جارٍ تسجيل الطلب...');
 
 try{
-
 await request('/api/auth/profile',{
 method:'PUT',
 headers:{'Content-Type':'application/json'},
@@ -673,63 +876,83 @@ landmark:d.landmark
 })
 });
 
-let out=await request('/api/orders',{
+const out=await request('/api/orders',{
 method:'POST',
 headers:{'Content-Type':'application/json'},
 body:JSON.stringify(d)
 });
 
-let payment=d.payment_method==='services'?'خدمات':'كاش';
+const orderId=out.orderId??out.id??'';
 
-let lines=items.map(i=>{
-let p=products.find(x=>x.id===i.id);
+const payment=d.payment_method==='services'?'خدمات':'كاش';
+
+const lines=items.map(i=>{
+const p=products.find(x=>Number(x.id)===Number(i.id));
 return `- ${p?p.name:'منتج'} × ${i.quantity}`;
 }).join('\n');
 
-let msg=
-`طلب جديد رقم ${out.orderId}
+const subtotal=out.subtotal??cartSubtotal();
+const couponDiscount=out.couponDiscount??out.coupon_discount??0;
+const pointsDiscount=out.pointsDiscount??out.points_discount??redeem.discount;
+const deliveryFee=out.deliveryFee??out.delivery_fee??getDeliveryFee(cartSubtotal());
+const total=out.total??out.grandTotal??'';
+
+const msg=
+`طلب جديد من العاصمة ماركت
+رقم الطلب: ${orderId}
 الاسم: ${d.name}
 الهاتف: ${d.phone}
 المنطقة: ${d.area}
 العنوان: ${d.address}
-أقرب معلم: ${d.landmark}
+أقرب معلم: ${d.landmark||'غير محدد'}
 طريقة الاستلام: ${d.fulfillment==='delivery'?'توصيل':'استلام من المتجر'}
 طريقة الدفع: ${payment}
 المنتجات:
 ${lines}
-المجموع: ${out.subtotal} د.ل
-خصم الكوبون: ${out.couponDiscount||0} د.ل
-خصم النقاط: ${out.pointsDiscount||0} د.ل
-التوصيل: ${out.deliveryFee} د.ل
-الإجمالي: ${out.total} د.ل`;
+المجموع: ${subtotal} د.ل
+خصم الكوبون: ${couponDiscount} د.ل
+خصم النقاط: ${pointsDiscount} د.ل
+التوصيل: ${deliveryFee} د.ل
+الإجمالي: ${total} د.ل
+ملاحظات: ${d.notes||'لا توجد'}`;
 
 cart={};
 coupon=null;
 couponChecked=false;
+
 $('#couponCode').value='';
+$('#couponMessage').textContent='';
 $('#redeemPoints').checked=false;
 
 drawCart();
 
-$('#orderMessage').textContent='تم تسجيل الطلب بنجاح. افتح واتساب لإرسال التفاصيل وتأكيد الطلب.';
+setMessage(
+'#orderMessage',
+'تم تسجيل الطلب بنجاح ❤️ جارٍ فتح واتساب لإرسال التفاصيل.',
+'success'
+);
 
-let number=String(config.whatsapp||'').replace(/\D/g,'');
+const number=String(config.whatsapp||'').replace(/\D/g,'');
 
 if(number){
-window.open(
-`https://wa.me/${number}?text=${encodeURIComponent(msg)}`,
-'_blank'
-);
+const url=`https://wa.me/${number}?text=${encodeURIComponent(msg)}`;
+window.open(url,'_blank');
 }
 
 await loadCustomer();
 
 }catch(err){
-$('#orderMessage').textContent=err.message;
+setMessage('#orderMessage',err.message,'error');
+
+}finally{
+loadingOrder=false;
+$('#submitOrderButton').disabled=false;
+$('#submitOrderButton').textContent='تأكيد الطلب عبر واتساب';
 }
 };
 
 init();
 </script>
+
 </body>
 </html>
