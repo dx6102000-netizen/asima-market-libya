@@ -58,9 +58,10 @@ border-radius:16px
 .chips button{white-space:nowrap;background:white;color:#333;border:1px solid #ddd}
 .chips button.active{background:var(--green);color:white}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.product{background:white;border-radius:16px;padding:10px;box-shadow:0 2px 10px #0000000a}
+.product{background:white;border-radius:16px;padding:10px;box-shadow:0 2px 10px #0000000a;display:flex;flex-direction:column;justify-content:space-between}
 .product img{width:100%;height:125px;object-fit:cover;border-radius:12px;background:#eee}
-.product h3{font-size:15px;margin:8px 0}
+.product h3{font-size:15px;margin:8px 0 4px}
+.stock-note{font-size:12px;color:#777;margin-bottom:6px}
 .price{font-weight:800;color:var(--green)}
 .old{text-decoration:line-through;color:#888;font-size:12px;margin-right:5px}
 .panel{background:white;padding:15px;border-radius:16px;margin:16px 0}
@@ -87,7 +88,7 @@ label{display:block;font-size:13px;margin:10px 0 5px}
 .points-box{background:#fff8e5;border:1px solid #f0dfae;border-radius:12px;padding:12px;margin-top:12px}
 .history{border-top:1px solid #eee;margin-top:10px;padding-top:8px}
 .history-item{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #eee;font-size:13px}
-.discount-info{font-size:13px;color:#31583b;margin-top:8px}
+.order-card{background:white;border-radius:10px;padding:10px;margin-top:8px;font-size:13px;border:1px solid #e3ece3}
 .coupon-row{display:flex;gap:8px}
 .coupon-row input{flex:1;min-width:0}
 .coupon-row button{white-space:nowrap}
@@ -166,6 +167,12 @@ label{display:block;font-size:13px;margin:10px 0 5px}
 <p id="redeemInfo" class="muted"></p>
 <div id="pointsHistory" class="history">
 <p class="muted">سجل النقاط سيظهر هنا.</p>
+</div>
+</div>
+<div class="points-box" style="background:#f8fbf8;border-color:#d8e7d8">
+<strong>طلباتي الأخيرة 📦</strong>
+<div id="myOrders" class="history">
+<p class="muted">جاري تحميل الطلبات...</p>
 </div>
 </div>
 <button type="button" onclick="logout()">تسجيل الخروج</button>
@@ -269,7 +276,6 @@ const parsed=new URL(url,window.location.origin);
 return ['http:','https:'].includes(parsed.protocol)?parsed.href:'';
 }catch(e){return ''}
 }
-/* عرض إعلانات الصور القادمة من إعدادات المتجر */
 function renderStoreBanners(){
 const section=$('#storeBanners');
 const track=$('#bannerTrack');
@@ -298,7 +304,6 @@ decoding="async">
 `).join('');
 section.style.display='block';
 }
-/* تطبيق إعدادات واجهة المتجر القادمة من إدارة الموقع */
 function applyStorefrontSettings(){
 const name=String(config.storeName||'العاصمة ماركت').trim();
 $('#store').textContent=name;
@@ -342,7 +347,6 @@ bar.classList.remove('hidden');
 bar.textContent='';
 bar.classList.add('hidden');
 }
-/* عرض لوحة الإعلانات المصورة */
 renderStoreBanners();
 }
 async function request(path,options={}){
@@ -421,13 +425,29 @@ history.slice(0,15).map(x=>`
 $('#pointsHistory').innerHTML='<p class="muted">تعذر تحميل سجل النقاط.</p>';
 }
 }
+async function loadMyOrders(){
+if(!authToken)return;
+try{
+const orders=await request('/api/orders');
+const list=Array.isArray(orders)?orders:[];
+$('#myOrders').innerHTML=list.length?
+list.slice(0,10).map(o=>`
+<div class="order-card">
+<div class="row"><strong>طلب #${esc(o.id)}</strong><span>${esc(o.status||'جديد')}</span></div>
+<div class="muted">الإجمالي: ${money(o.total)} — ${esc(o.payment_method_label||'كاش')}</div>
+</div>`).join('')
+:'<p class="muted">لا توجد طلبات سابقة حتى الآن.</p>';
+}catch(e){
+$('#myOrders').innerHTML='<p class="muted">تعذر تحميل الطلبات.</p>';
+}
+}
 async function loadCustomer(){
 if(!authToken){customer=null;showAccount();return}
 try{
 const d=await request('/api/auth/me');
 customer=d.user||d.customer||d;
 showAccount();
-await loadPoints();
+await Promise.all([loadPoints(),loadMyOrders()]);
 }catch(e){
 authToken='';
 customer=null;
@@ -458,7 +478,7 @@ localStorage.setItem('asima_customer_token',authToken);
 customer=out.user||out.customer||null;
 if(!customer)await loadCustomer();
 showAccount();
-await loadPoints();
+await Promise.all([loadPoints(),loadMyOrders()]);
 setMessage('#authMessage',authMode==='register'?'تم إنشاء حسابك بنجاح ❤️':'تم تسجيل الدخول بنجاح ❤️','success');
 f.reset();
 }catch(err){
@@ -482,7 +502,6 @@ setMessage('#authMessage','تم تسجيل الخروج بنجاح.','success');
 async function init(){
 try{
 config=await getJSON('/api/config');
-/* عرض إعدادات المتجر والإعلانات التي يتحكم بها المدير */
 applyStorefrontSettings();
 const earn=Number(config.loyaltyEarnAmount||100);
 const redeem=Number(config.loyaltyRedeemPoints||100);
@@ -491,7 +510,7 @@ $('#pointsRule').textContent=`كل ${earn} د.ل مشتريات تمنحك نق�
 updateDeliveryInfo();
 const catsData=await getJSON('/api/categories');
 const cats=Array.isArray(catsData)?catsData:Array.isArray(catsData.categories)?catsData.categories:[];
-const allCats=['الكل',...cats.filter(c=>c!=='الكل')];
+const allCats=['الكل',...cats.filter(c=>c&&c!=='الكل')];
 $('#categories').innerHTML=allCats.map(c=>
 `<button type="button" class="${c==='الكل'?'active':''}" data-cat="${esc(c)}">${esc(c)}</button>`
 ).join('');
@@ -533,13 +552,20 @@ const data=await getJSON('/api/products?'+p);
 products=Array.isArray(data)?data:Array.isArray(data.products)?data.products:[];
 $('#resultCount').textContent=products.length+' منتج';
 $('#products').innerHTML=products.length?
-products.map(x=>`
+products.map(x=>{
+const stock=Number(x.stock??0);
+const outOfStock=stock<=0;
+return `
 <article class="product">
-<img src="${esc(x.image_url||'https://placehold.co/400x300?text=Market')}" alt="${esc(x.name)}" loading="lazy">
+<div>
+<img src="${esc(safeImageUrl(x.image_url)||'https://placehold.co/400x300?text=Market')}" alt="${esc(x.name)}" loading="lazy">
 <h3>${esc(x.name)}</h3>
+<div class="stock-note">${outOfStock?'غير متوفر حالياً':`المتوفر: ${stock}`}</div>
 <div class="price">${money(x.price)}${x.old_price?`<span class="old">${money(x.old_price)}</span>`:''}</div>
-<button type="button" style="width:100%" onclick="add(${Number(x.id)})">أضف للسلة</button>
-</article>`).join('')
+</div>
+<button type="button" style="width:100%" ${outOfStock?'disabled':''} onclick="add(${Number(x.id)})">${outOfStock?'نفد المخزون':'أضف للسلة'}</button>
+</article>`;
+}).join('')
 :'<div class="empty">لا توجد منتجات حالياً.</div>';
 drawCart();
 }catch(e){
@@ -549,18 +575,33 @@ $('#products').innerHTML='<div class="empty">تعذر تحميل المنتجا�
 function add(id){
 const p=products.find(x=>Number(x.id)===Number(id));
 if(!p)return;
-cart[id]=(cart[id]||0)+1;
+const stock=Number(p.stock??0);
+const currentQty=cart[id]||0;
+if(stock<=0||currentQty+1>stock){
+setMessage('#orderMessage',`الحد الأقصى المتوفر للمنتج "${p.name}" هو ${stock}.`,'error');
+return;
+}
+cart[id]=currentQty+1;
 coupon=null;
 couponChecked=false;
 $('#couponMessage').textContent='';
+setMessage('#orderMessage','');
 drawCart();
 }
 function change(id,d){
-cart[id]=(cart[id]||0)+d;
-if(cart[id]<=0)delete cart[id];
+const p=products.find(x=>Number(x.id)===Number(id));
+const stock=Number(p?.stock??999);
+const nextQty=(cart[id]||0)+d;
+if(d>0&&nextQty>stock){
+setMessage('#orderMessage',`الحد الأقصى المتوفر للمنتج "${p?.name||'المنتج'}" هو ${stock}.`,'error');
+return;
+}
+if(nextQty<=0)delete cart[id];
+else cart[id]=nextQty;
 coupon=null;
 couponChecked=false;
 $('#couponMessage').textContent='';
+setMessage('#orderMessage','');
 drawCart();
 }
 function cartSubtotal(){
@@ -609,7 +650,7 @@ const redeem=getRedeem();
 const fee=getDeliveryFee(sub);
 let couponDiscount=couponChecked&&coupon?Number(coupon.discount||0):0;
 couponDiscount=Math.min(couponDiscount,Math.max(0,sub-redeem.discount));
-const total=Math.max(0,sub-couponDiscount-redeem.discount+fee);
+const total=Math.max(0,sub-couponDiscount-redeem.discount)+fee;
 $('#couponDiscount').textContent=money(couponDiscount);
 $('#pointsDiscount').textContent=money(redeem.discount);
 $('#deliveryFee').textContent=money(fee);
@@ -724,13 +765,18 @@ $('#couponCode').value='';
 $('#couponMessage').textContent='';
 $('#redeemPoints').checked=false;
 drawCart();
-setMessage('#orderMessage','تم تسجيل الطلب بنجاح ❤️ جارٍ فتح واتساب لإرسال التفاصيل.','success');
 const number=String(config.whatsapp||'').replace(/\D/g,'');
 if(number){
-const url=`https://wa.me/${number}?text=${encodeURIComponent(msg)}`;
-window.open(url,'_blank');
+const waUrl=`https://wa.me/${number}?text=${encodeURIComponent(msg)}`;
+const win=window.open(waUrl,'_blank');
+$('#orderMessage').innerHTML=win
+?'تم تسجيل الطلب بنجاح ❤️ تم فتح واتساب لإرسال التفاصيل.'
+:`تم تسجيل الطلب بنجاح ❤️ <a href="${esc(waUrl)}" target="_blank" rel="noopener">اضغط هنا لفتح واتساب وإرسال التفاصيل</a>`;
+$('#orderMessage').className='status-message success';
+}else{
+setMessage('#orderMessage','تم تسجيل الطلب بنجاح ❤️','success');
 }
-await loadCustomer();
+await Promise.all([loadCustomer(),load()]);
 }catch(err){
 setMessage('#orderMessage',err.message,'error');
 }finally{
