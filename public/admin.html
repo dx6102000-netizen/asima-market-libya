@@ -13,16 +13,21 @@ const body = async req => {
   try { return await req.json(); } catch { return {}; }
 };
 
-const cleanPhone = p => String(p || "").replace(/\s+/g, "").trim();
-const money = n => Math.round((Number(n) || 0) * 100) / 100;
-
 const whatsappNumber = p => {
   let n = String(p || "").replace(/\D/g, "");
+  if (!n) return "";
   if (n.startsWith("00")) n = n.slice(2);
   if (n.startsWith("0")) n = "218" + n.slice(1);
   if (!n.startsWith("218")) n = "218" + n;
   return n;
 };
+
+const cleanPhone = p => {
+  const normalized = whatsappNumber(p);
+  return normalized || String(p || "").replace(/\s+/g, "").trim();
+};
+
+const money = n => Math.round((Number(n) || 0) * 100) / 100;
 
 const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)))
   .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -126,190 +131,203 @@ async function addColumnIfMissing(DB, table, column, definition) {
   }
 }
 
+let schemaReadyPromise = null;
+
 async function ensureSchema(DB) {
-  const tables = [
-    `CREATE TABLE IF NOT EXISTS products (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      description TEXT DEFAULT '',
-      category TEXT DEFAULT '',
-      price REAL NOT NULL DEFAULT 0,
-      old_price REAL,
-      purchase_price REAL NOT NULL DEFAULT 0,
-      image_url TEXT DEFAULT '',
-      stock INTEGER NOT NULL DEFAULT 0,
-      is_offer INTEGER NOT NULL DEFAULT 0,
-      is_best_seller INTEGER NOT NULL DEFAULT 0,
-      active INTEGER NOT NULL DEFAULT 1,
-      created_at TEXT DEFAULT CURRENT_TIMESTAMP
-    )`,
+  if (schemaReadyPromise) return schemaReadyPromise;
 
-    `CREATE TABLE IF NOT EXISTS customers (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL DEFAULT 'عميل',
-      phone TEXT NOT NULL,
-      area TEXT DEFAULT '',
-      address TEXT DEFAULT '',
-      landmark TEXT DEFAULT '',
-      created_at TEXT DEFAULT CURRENT_TIMESTAMP
-    )`,
+  schemaReadyPromise = (async () => {
+    try {
+      const tables = [
+        `CREATE TABLE IF NOT EXISTS products (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL,
+          description TEXT DEFAULT '',
+          category TEXT DEFAULT '',
+          price REAL NOT NULL DEFAULT 0,
+          old_price REAL,
+          purchase_price REAL NOT NULL DEFAULT 0,
+          image_url TEXT DEFAULT '',
+          stock INTEGER NOT NULL DEFAULT 0,
+          is_offer INTEGER NOT NULL DEFAULT 0,
+          is_best_seller INTEGER NOT NULL DEFAULT 0,
+          active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )`,
 
-    `CREATE TABLE IF NOT EXISTS orders (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      customer_name TEXT,
-      phone TEXT,
-      area TEXT DEFAULT '',
-      address TEXT DEFAULT '',
-      landmark TEXT DEFAULT '',
-      fulfillment TEXT DEFAULT 'delivery',
-      notes TEXT DEFAULT '',
-      subtotal REAL NOT NULL DEFAULT 0,
-      delivery_fee REAL NOT NULL DEFAULT 0,
-      total REAL NOT NULL DEFAULT 0,
-      status TEXT NOT NULL DEFAULT 'جديد',
-      items_json TEXT DEFAULT '[]',
-      payment_method TEXT DEFAULT 'cash',
-      deleted_at TEXT,
-      profit REAL NOT NULL DEFAULT 0,
-      product_cost REAL NOT NULL DEFAULT 0,
-      actual_delivery_cost REAL NOT NULL DEFAULT 0,
-      coupon_discount REAL NOT NULL DEFAULT 0,
-      points_discount REAL NOT NULL DEFAULT 0,
-      points_redeemed INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT DEFAULT CURRENT_TIMESTAMP
-    )`,
+        `CREATE TABLE IF NOT EXISTS customers (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL DEFAULT 'عميل',
+          phone TEXT NOT NULL,
+          area TEXT DEFAULT '',
+          address TEXT DEFAULT '',
+          landmark TEXT DEFAULT '',
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )`,
 
-    `CREATE TABLE IF NOT EXISTS customer_accounts (
-      phone TEXT PRIMARY KEY,
-      password_hash TEXT NOT NULL,
-      password_salt TEXT NOT NULL,
-      name TEXT NOT NULL DEFAULT 'عميل',
-      area TEXT DEFAULT '',
-      address TEXT DEFAULT '',
-      landmark TEXT DEFAULT '',
-      points INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT DEFAULT CURRENT_TIMESTAMP
-    )`,
+        `CREATE TABLE IF NOT EXISTS orders (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          customer_name TEXT,
+          phone TEXT,
+          area TEXT DEFAULT '',
+          address TEXT DEFAULT '',
+          landmark TEXT DEFAULT '',
+          fulfillment TEXT DEFAULT 'delivery',
+          notes TEXT DEFAULT '',
+          subtotal REAL NOT NULL DEFAULT 0,
+          delivery_fee REAL NOT NULL DEFAULT 0,
+          total REAL NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'جديد',
+          items_json TEXT DEFAULT '[]',
+          payment_method TEXT DEFAULT 'cash',
+          deleted_at TEXT,
+          profit REAL NOT NULL DEFAULT 0,
+          product_cost REAL NOT NULL DEFAULT 0,
+          actual_delivery_cost REAL NOT NULL DEFAULT 0,
+          coupon_discount REAL NOT NULL DEFAULT 0,
+          points_discount REAL NOT NULL DEFAULT 0,
+          points_redeemed INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )`,
 
-    `CREATE TABLE IF NOT EXISTS coupons (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      code TEXT NOT NULL UNIQUE,
-      discount_type TEXT NOT NULL DEFAULT 'fixed',
-      discount_value REAL NOT NULL DEFAULT 0,
-      min_subtotal REAL DEFAULT 0,
-      max_discount REAL DEFAULT 0,
-      usage_limit INTEGER DEFAULT 0,
-      used_count INTEGER DEFAULT 0,
-      active INTEGER DEFAULT 1,
-      expires_at TEXT,
-      created_at TEXT DEFAULT CURRENT_TIMESTAMP
-    )`,
+        `CREATE TABLE IF NOT EXISTS customer_accounts (
+          phone TEXT PRIMARY KEY,
+          password_hash TEXT NOT NULL,
+          password_salt TEXT NOT NULL,
+          name TEXT NOT NULL DEFAULT 'عميل',
+          area TEXT DEFAULT '',
+          address TEXT DEFAULT '',
+          landmark TEXT DEFAULT '',
+          points INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )`,
 
-    `CREATE TABLE IF NOT EXISTS point_transactions (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      phone TEXT NOT NULL,
-      order_id INTEGER,
-      points INTEGER NOT NULL DEFAULT 0,
-      description TEXT DEFAULT '',
-      created_at TEXT DEFAULT CURRENT_TIMESTAMP
-    )`,
+        `CREATE TABLE IF NOT EXISTS coupons (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          code TEXT NOT NULL UNIQUE,
+          discount_type TEXT NOT NULL DEFAULT 'fixed',
+          discount_value REAL NOT NULL DEFAULT 0,
+          min_subtotal REAL DEFAULT 0,
+          max_discount REAL DEFAULT 0,
+          usage_limit INTEGER DEFAULT 0,
+          used_count INTEGER DEFAULT 0,
+          active INTEGER DEFAULT 1,
+          expires_at TEXT,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )`,
 
-    `CREATE TABLE IF NOT EXISTS order_extras (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      order_id INTEGER NOT NULL,
-      coupon_code TEXT DEFAULT '',
-      discount REAL DEFAULT 0,
-      earned_points INTEGER DEFAULT 0
-    )`,
+        `CREATE TABLE IF NOT EXISTS point_transactions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          phone TEXT NOT NULL,
+          order_id INTEGER,
+          points INTEGER NOT NULL DEFAULT 0,
+          description TEXT DEFAULT '',
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )`,
 
-    `CREATE TABLE IF NOT EXISTS customer_coupons (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      phone TEXT NOT NULL,
-      coupon_id INTEGER NOT NULL,
-      assigned_at TEXT DEFAULT CURRENT_TIMESTAMP,
-      used_at TEXT,
-      used INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT DEFAULT CURRENT_TIMESTAMP
-    )`,
+        `CREATE TABLE IF NOT EXISTS order_extras (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_id INTEGER NOT NULL,
+          coupon_code TEXT DEFAULT '',
+          discount REAL DEFAULT 0,
+          earned_points INTEGER DEFAULT 0
+        )`,
 
-    `CREATE TABLE IF NOT EXISTS admin_logs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      action TEXT NOT NULL,
-      details TEXT DEFAULT '',
-      created_at TEXT DEFAULT CURRENT_TIMESTAMP
-    )`,
+        `CREATE TABLE IF NOT EXISTS customer_coupons (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          phone TEXT NOT NULL,
+          coupon_id INTEGER NOT NULL,
+          assigned_at TEXT DEFAULT CURRENT_TIMESTAMP,
+          used_at TEXT,
+          used INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )`,
 
-    `CREATE TABLE IF NOT EXISTS store_settings (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    )`,
+        `CREATE TABLE IF NOT EXISTS admin_logs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          action TEXT NOT NULL,
+          details TEXT DEFAULT '',
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )`,
 
-    `CREATE TABLE IF NOT EXISTS store_banners (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      image_url TEXT NOT NULL,
-      image_key TEXT NOT NULL,
-      active INTEGER NOT NULL DEFAULT 1,
-      sort_order INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT DEFAULT CURRENT_TIMESTAMP
-    )`
-  ];
+        `CREATE TABLE IF NOT EXISTS store_settings (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        )`,
 
-  for (const sql of tables) {
-    await DB.prepare(sql).run();
-  }
+        `CREATE TABLE IF NOT EXISTS store_banners (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          image_url TEXT NOT NULL,
+          image_key TEXT NOT NULL,
+          active INTEGER NOT NULL DEFAULT 1,
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )`
+      ];
 
-  const settings = [
-    ["free_delivery_enabled", "false"],
-    ["free_delivery_until", ""],
-    ["free_delivery_minimum", "50"],
-    ["delivery_fee", "15"],
-    ["actual_delivery_cost", "0"],
-    ["loyalty_earn_amount", "100"],
-    ["loyalty_redeem_points", "100"],
-    ["loyalty_redeem_value", "5"],
-    ["tier_bronze_minimum", "500"],
-    ["tier_silver_minimum", "1500"],
-    ["tier_gold_minimum", "3000"],
-    ["store_name", "العاصمة ماركت - ليبيا"],
-    ["store_logo", ""],
-    ["store_cover", ""],
-    ["welcome_message", ""],
-    ["announcement_text", ""],
-    ["announcement_enabled", "false"]
-  ];
+      for (const sql of tables) {
+        await DB.prepare(sql).run();
+      }
 
-  for (const [key, value] of settings) {
-    await DB.prepare(
-      "INSERT OR IGNORE INTO store_settings (key,value) VALUES (?,?)"
-    ).bind(key, value).run();
-  }
+      const settings = [
+        ["free_delivery_enabled", "false"],
+        ["free_delivery_until", ""],
+        ["free_delivery_minimum", "50"],
+        ["delivery_fee", "15"],
+        ["actual_delivery_cost", "0"],
+        ["loyalty_earn_amount", "100"],
+        ["loyalty_redeem_points", "100"],
+        ["loyalty_redeem_value", "5"],
+        ["tier_bronze_minimum", "500"],
+        ["tier_silver_minimum", "1500"],
+        ["tier_gold_minimum", "3000"],
+        ["store_name", "العاصمة ماركت - ليبيا"],
+        ["store_logo", ""],
+        ["store_cover", ""],
+        ["welcome_message", ""],
+        ["announcement_text", ""],
+        ["announcement_enabled", "false"]
+      ];
 
-  await addColumnIfMissing(DB, "products", "active", "INTEGER NOT NULL DEFAULT 1");
-  await addColumnIfMissing(DB, "products", "image_url", "TEXT DEFAULT ''");
-  await addColumnIfMissing(DB, "products", "stock", "INTEGER NOT NULL DEFAULT 0");
-  await addColumnIfMissing(DB, "products", "purchase_price", "REAL NOT NULL DEFAULT 0");
-  await addColumnIfMissing(DB, "products", "old_price", "REAL");
-  await addColumnIfMissing(DB, "products", "is_offer", "INTEGER NOT NULL DEFAULT 0");
-  await addColumnIfMissing(DB, "products", "is_best_seller", "INTEGER NOT NULL DEFAULT 0");
+      for (const [key, value] of settings) {
+        await DB.prepare(
+          "INSERT OR IGNORE INTO store_settings (key,value) VALUES (?,?)"
+        ).bind(key, value).run();
+      }
 
-  await addColumnIfMissing(DB, "orders", "payment_method", "TEXT DEFAULT 'cash'");
-  await addColumnIfMissing(DB, "orders", "deleted_at", "TEXT");
-  await addColumnIfMissing(DB, "orders", "profit", "REAL NOT NULL DEFAULT 0");
-  await addColumnIfMissing(DB, "orders", "product_cost", "REAL NOT NULL DEFAULT 0");
-  await addColumnIfMissing(DB, "orders", "actual_delivery_cost", "REAL NOT NULL DEFAULT 0");
-  await addColumnIfMissing(DB, "orders", "coupon_discount", "REAL NOT NULL DEFAULT 0");
-  await addColumnIfMissing(DB, "orders", "points_discount", "REAL NOT NULL DEFAULT 0");
-  await addColumnIfMissing(DB, "orders", "points_redeemed", "INTEGER NOT NULL DEFAULT 0");
+      await addColumnIfMissing(DB, "products", "active", "INTEGER NOT NULL DEFAULT 1");
+      await addColumnIfMissing(DB, "products", "image_url", "TEXT DEFAULT ''");
+      await addColumnIfMissing(DB, "products", "stock", "INTEGER NOT NULL DEFAULT 0");
+      await addColumnIfMissing(DB, "products", "purchase_price", "REAL NOT NULL DEFAULT 0");
+      await addColumnIfMissing(DB, "products", "old_price", "REAL");
+      await addColumnIfMissing(DB, "products", "is_offer", "INTEGER NOT NULL DEFAULT 0");
+      await addColumnIfMissing(DB, "products", "is_best_seller", "INTEGER NOT NULL DEFAULT 0");
 
-  await addColumnIfMissing(DB, "customer_coupons", "used", "INTEGER NOT NULL DEFAULT 0");
-  await addColumnIfMissing(DB, "customer_coupons", "used_at", "TEXT");
-  await addColumnIfMissing(DB, "customer_coupons", "assigned_at", "TEXT");
+      await addColumnIfMissing(DB, "orders", "payment_method", "TEXT DEFAULT 'cash'");
+      await addColumnIfMissing(DB, "orders", "deleted_at", "TEXT");
+      await addColumnIfMissing(DB, "orders", "profit", "REAL NOT NULL DEFAULT 0");
+      await addColumnIfMissing(DB, "orders", "product_cost", "REAL NOT NULL DEFAULT 0");
+      await addColumnIfMissing(DB, "orders", "actual_delivery_cost", "REAL NOT NULL DEFAULT 0");
+      await addColumnIfMissing(DB, "orders", "coupon_discount", "REAL NOT NULL DEFAULT 0");
+      await addColumnIfMissing(DB, "orders", "points_discount", "REAL NOT NULL DEFAULT 0");
+      await addColumnIfMissing(DB, "orders", "points_redeemed", "INTEGER NOT NULL DEFAULT 0");
 
-  await DB.prepare(`
-    UPDATE customer_coupons
-    SET used=1
-    WHERE used_at IS NOT NULL AND used=0
-  `).run();
+      await addColumnIfMissing(DB, "customer_coupons", "used", "INTEGER NOT NULL DEFAULT 0");
+      await addColumnIfMissing(DB, "customer_coupons", "used_at", "TEXT");
+      await addColumnIfMissing(DB, "customer_coupons", "assigned_at", "TEXT");
+
+      await DB.prepare(`
+        UPDATE customer_coupons
+        SET used=1
+        WHERE used_at IS NOT NULL AND used=0
+      `).run();
+    } catch (err) {
+      schemaReadyPromise = null;
+      throw err;
+    }
+  })();
+
+  return schemaReadyPromise;
 }
 
 async function getSettings(DB) {
@@ -460,6 +478,26 @@ async function saveCustomer(DB, data, phone) {
       data.address || "",
       data.landmark || ""
     ).run();
+  }
+}
+
+/* إرجاع المخزون عند إلغاء الطلب */
+async function restoreOrderStock(DB, order) {
+  let items = [];
+  try {
+    items = JSON.parse(order.items_json || "[]");
+  } catch {
+    items = [];
+  }
+
+  for (const item of items) {
+    const id = Number(item?.id);
+    const qty = Number(item?.quantity);
+    if (Number.isInteger(id) && id > 0 && Number.isInteger(qty) && qty > 0) {
+      await DB.prepare(
+        "UPDATE products SET stock = stock + ? WHERE id = ?"
+      ).bind(qty, id).run();
+    }
   }
 }
 
@@ -851,6 +889,31 @@ export default {
         }
       }
 
+      /* عرض طلبات العميل المسجل */
+      if (path === "/api/orders" && request.method === "GET") {
+        const auth = await getUser(request, env);
+        if (!auth) return json({ error: "سجل الدخول أولاً" }, 401);
+
+        const { results } = await env.DB.prepare(`
+          SELECT id,customer_name,phone,area,address,landmark,fulfillment,notes,
+                 subtotal,delivery_fee,total,status,items_json,payment_method,
+                 coupon_discount,points_discount,points_redeemed,created_at
+          FROM orders
+          WHERE phone=? AND deleted_at IS NULL
+          ORDER BY id DESC LIMIT 100
+        `).bind(auth.phone).all();
+
+        return json((results || []).map(o => {
+          let items = [];
+          try { items = JSON.parse(o.items_json || "[]"); } catch {}
+          return {
+            ...o,
+            items,
+            payment_method_label: o.payment_method === "services" ? "خدمات" : "كاش"
+          };
+        }));
+      }
+
       /* إنشاء طلب */
       if (path === "/api/orders" && request.method === "POST") {
         const auth = await getUser(request, env);
@@ -914,7 +977,7 @@ export default {
             return json({ error: "أحد المنتجات لم يعد متاحاً" }, 400);
           }
 
-          if (Number(product.stock) > 0 && qty > Number(product.stock)) {
+          if (qty > Number(product.stock)) {
             return json({
               error: `الكمية غير متوفرة للمنتج: ${product.name}`
             }, 400);
@@ -1015,6 +1078,29 @@ export default {
           }, 400);
         }
 
+        /* خصم المخزون بشكل ذري قبل إدراج الطلب */
+        const reservedStock = [];
+        for (const item of items) {
+          const dec = await env.DB.prepare(`
+            UPDATE products
+            SET stock = stock - ?
+            WHERE id = ? AND active = 1 AND stock >= ?
+          `).bind(item.quantity, item.id, item.quantity).run();
+
+          if (!dec.meta || dec.meta.changes !== 1) {
+            for (const prev of reservedStock) {
+              await env.DB.prepare(
+                "UPDATE products SET stock = stock + ? WHERE id = ?"
+              ).bind(prev.quantity, prev.id).run();
+            }
+            return json({
+              error: `الكمية غير متوفرة للمنتج: ${item.name}`
+            }, 400);
+          }
+
+          reservedStock.push(item);
+        }
+
         let pointsReserved = false;
 
         if (redeemPoints > 0) {
@@ -1025,6 +1111,11 @@ export default {
           `).bind(redeemPoints, auth.phone, redeemPoints).run();
 
           if (!reserve.meta || reserve.meta.changes !== 1) {
+            for (const prev of reservedStock) {
+              await env.DB.prepare(
+                "UPDATE products SET stock = stock + ? WHERE id = ?"
+              ).bind(prev.quantity, prev.id).run();
+            }
             return json({
               error: "رصيد النقاط تغير أو لم يعد كافياً. حدّث رصيدك وحاول مجدداً."
             }, 400);
@@ -1064,6 +1155,11 @@ export default {
             redeemPoints
           ).run();
         } catch (e) {
+          for (const prev of reservedStock) {
+            await env.DB.prepare(
+              "UPDATE products SET stock = stock + ? WHERE id = ?"
+            ).bind(prev.quantity, prev.id).run();
+          }
           if (pointsReserved) {
             await env.DB.prepare(`
               UPDATE customer_accounts SET points=points+?
@@ -1091,22 +1187,26 @@ export default {
         }
 
         if (coupon) {
-          await env.DB.prepare(
-            "UPDATE coupons SET used_count=used_count+1 WHERE id=?"
-          ).bind(coupon.id).run();
+          const updatedCoupon = await env.DB.prepare(`
+            UPDATE coupons
+            SET used_count=used_count+1
+            WHERE id=? AND active=1 AND (usage_limit = 0 OR used_count < usage_limit)
+          `).bind(coupon.id).run();
 
-          const assigned = await env.DB.prepare(`
-            SELECT id FROM customer_coupons
-            WHERE coupon_id=? AND phone=? AND used=0 AND used_at IS NULL
-            ORDER BY id DESC LIMIT 1
-          `).bind(coupon.id, auth.phone).first();
+          if (updatedCoupon.meta && updatedCoupon.meta.changes === 1) {
+            const assigned = await env.DB.prepare(`
+              SELECT id FROM customer_coupons
+              WHERE coupon_id=? AND phone=? AND used=0 AND used_at IS NULL
+              ORDER BY id DESC LIMIT 1
+            `).bind(coupon.id, auth.phone).first();
 
-          if (assigned) {
-            await env.DB.prepare(`
-              UPDATE customer_coupons
-              SET used=1,used_at=CURRENT_TIMESTAMP
-              WHERE id=? AND used=0 AND used_at IS NULL
-            `).bind(assigned.id).run();
+            if (assigned) {
+              await env.DB.prepare(`
+                UPDATE customer_coupons
+                SET used=1,used_at=CURRENT_TIMESTAMP
+                WHERE id=? AND used=0 AND used_at IS NULL
+              `).bind(assigned.id).run();
+            }
           }
         }
 
@@ -1989,6 +2089,7 @@ export default {
           let earnedPoints = 0;
 
           if (d.status === "ملغي" && order.status !== "ملغي") {
+            await restoreOrderStock(env.DB, order);
             await reverseOrderPoints(env.DB, order);
           }
 
