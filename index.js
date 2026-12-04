@@ -620,8 +620,6 @@ async function api(req, env, url) {
   }
 
   /* دخول الزبون */
-
-  /* دخول الزبون */
   if (
     ["/api/customer/login", "/api/auth/login"].includes(path) &&
     method === "POST"
@@ -664,18 +662,6 @@ async function api(req, env, url) {
     });
   }
 
-      return error("رقم الهاتف أو كلمة المرور غير صحيحة", 401);
-    }
-
-    const token = await makeToken(
-      { role: "customer", phone },
-      env.JWT_SECRET
-    );
-
-    const customer = await getCustomerSummary(db, phone);
-
-    return json({ success: true, token, customer });
-  }
 
   /* المنتجات العامة */
   if (path === "/api/products" && method === "GET") {
@@ -1065,8 +1051,7 @@ async function api(req, env, url) {
     const free = fulfillment === "delivery"
       ? await getFreeDelivery(db, subtotal)
       : false;
-
-    const delivery = fulfillment === "pickup"
+        const delivery = fulfillment === "pickup"
       ? 0
       : free ? 0 : normalDelivery;
 
@@ -2119,3 +2104,4 @@ export default {
     }
   }
 };
+    
