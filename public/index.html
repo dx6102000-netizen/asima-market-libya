@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
@@ -20,7 +19,10 @@ header{background:var(--green);color:white;padding:15px;position:sticky;top:0;z-
 .container{max-width:1100px;margin:auto;padding:15px}
 .hero{background:linear-gradient(120deg,#123b2a,#276344);color:white;padding:25px 20px;border-radius:17px;margin:10px 0 18px}
 .hero h1{font-size:25px;margin:0 0 9px}.hero p{margin:0;color:#e8eee9}
-.announcement{display:none;background:#fff3d2;color:#59420b;padding:13px;border-radius:10px;margin:12px 0}
+.announcement{display:none;background:#fff3d2;color:#59420b;padding:13px;border-radius:10px;margin:12px 0;overflow:hidden}
+.announcement-text{margin:0;line-height:1.7;white-space:pre-wrap}
+.announcement-image{display:block;width:100%;max-width:100%;height:auto;max-height:500px;object-fit:contain;border-radius:9px;margin:0 auto}
+.announcement-image + .announcement-text{margin-top:10px}
 .search{width:100%;padding:14px;border:1px solid #ddd;border-radius:12px;margin:5px 0 18px;background:white;outline:none}
 .section-title{font-size:19px;margin:20px 0 12px}
 .categories{display:flex;gap:9px;overflow:auto;padding-bottom:8px}
@@ -168,7 +170,6 @@ button:disabled{opacity:.6;cursor:not-allowed}
   </div>
  </div>
 </div>
-
 <script>
 "use strict";
 
@@ -246,12 +247,67 @@ async function loadConfig(){
    $("heroMessage").textContent=welcome;
   }
 
-  const announcementText=storeConfig.announcementText||storeConfig.announcement_text||"";
-  const announcementEnabled=storeConfig.announcementEnabled??storeConfig.announcement_enabled;
+  /* رسالة الإعلان: نص وصورة أو أحدهما */
+  const announcementText=
+   storeConfig.announcementText||
+   storeConfig.announcement_text||
+   "";
 
-  if(announcementText&&(announcementEnabled===true||announcementEnabled===1||announcementEnabled==="1"||announcementEnabled==="true")){
-   $("announcement").textContent=announcementText;
-   $("announcement").style.display="block";
+  const announcementImage=
+   storeConfig.announcementImage||
+   storeConfig.announcement_image||
+   "";
+
+  const announcementEnabled=
+   storeConfig.announcementEnabled??
+   storeConfig.announcement_enabled;
+
+  const isAnnouncementEnabled=[
+   true,1,"1","true"
+  ].includes(
+   typeof announcementEnabled==="string"
+    ? announcementEnabled.toLowerCase()
+    : announcementEnabled
+  );
+
+  const announcementBox=$("announcement");
+  announcementBox.replaceChildren();
+  announcementBox.style.display="none";
+
+  if(isAnnouncementEnabled&&(announcementText||announcementImage)){
+
+   /* عرض الصورة إن كانت موجودة */
+   if(announcementImage){
+    const image=document.createElement("img");
+
+    image.className="announcement-image";
+    image.alt="إعلان العاصمة ماركت";
+    image.loading="lazy";
+
+    image.onerror=()=>{
+     image.remove();
+
+     if(!announcementBox.textContent.trim()){
+      announcementBox.style.display="none";
+     }
+    };
+
+    image.src=announcementImage;
+
+    announcementBox.appendChild(image);
+   }
+
+   /* عرض النص إن كان موجوداً */
+   if(announcementText){
+    const text=document.createElement("p");
+
+    text.className="announcement-text";
+    text.textContent=announcementText;
+
+    announcementBox.appendChild(text);
+   }
+
+   announcementBox.style.display="block";
   }
 
   const banners=storeConfig.banners||[];
