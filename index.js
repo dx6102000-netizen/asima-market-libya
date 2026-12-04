@@ -383,10 +383,12 @@ async function getCustomerSummary(db, phone) {
   `).bind(phone).first();
 
   const totalSpent = money(spent?.total || 0);
+  const orderCount = await db.prepare("SELECT COUNT(*) n FROM orders WHERE phone=? AND (deleted_at IS NULL OR deleted_at='')").bind(phone).first();
 
   return {
     ...customer,
     points,
+    orders_count: number(orderCount?.n),
     total_spent: totalSpent,
     tier: await getTier(db, totalSpent)
   };
@@ -404,6 +406,7 @@ async function publicConfig(db, env) {
   `).all();
 
   const banners = bannersResult.results || [];
+  const areaFeesResult = await db.prepare("SELECT area,fee FROM area_delivery_fees WHERE active=1 ORDER BY area").all().catch(()=>({results:[]}));
 
   return {
     success: true,
@@ -416,6 +419,8 @@ async function publicConfig(db, env) {
         settings.announcement_enabled === "true" ||
         settings.announcement_enabled === "1",
       deliveryFee: number(settings.delivery_fee ?? env.DELIVERY_FEE ?? 15),
+      minimumOrder: number(settings.minimum_order ?? 0),
+      areaDeliveryFees: areaFeesResult.results || [],
       freeDeliveryEnabled:
         settings.free_delivery_enabled === "true" ||
         settings.free_delivery_enabled === "1",
@@ -670,6 +675,7 @@ async function api(req, env, url) {
     const query = text(params.get("q") || "", 120);
     const offersOnly = ["1", "true", "yes"].includes(String(params.get("offers") || "").toLowerCase());
     const bestOnly = ["1", "true", "yes"].includes(String(params.get("featured") || "").toLowerCase());
+    const newestOnly = ["1", "true", "yes"].includes(String(params.get("new") || "").toLowerCase());
     const where = ["active=1", "(deleted_at IS NULL OR deleted_at='')"];
     const values = [];
     if (category && category !== "all") { where.push("LOWER(category)=LOWER(?)"); values.push(category); }
@@ -678,10 +684,10 @@ async function api(req, env, url) {
     if (bestOnly) where.push("is_best_seller=1");
     const rows = await db.prepare(`
       SELECT id,name,description,category,category AS category_id,
-        price,old_price,image_url,stock,is_offer,is_best_seller,
-        is_best_seller AS featured,active,created_at
+        price,old_price,image_url,
+        is_offer,is_best_seller,is_best_seller AS featured,active,created_at
       FROM products WHERE ${where.join(" AND ")}
-      ORDER BY is_best_seller DESC,is_offer DESC,created_at DESC
+      ORDER BY ${newestOnly ? "created_at DESC" : "is_best_seller DESC,is_offer DESC,created_at DESC"}
     `).bind(...values).all();
     return json({ success: true, products: rows.results || [] });
   }
@@ -699,6 +705,12 @@ async function api(req, env, url) {
       success: true,
       categories: rows.results || []
     });
+  }
+
+  /* عروض الكميات النشطة للمتجر */
+  if (path === "/api/quantity-deals" && method === "GET") {
+    const rows=await db.prepare("SELECT q.product_id,q.min_quantity,q.deal_price,p.name FROM quantity_deals q JOIN products p ON p.id=q.product_id WHERE q.active=1 AND p.active=1 ORDER BY q.id DESC").all();
+    return json({success:true,deals:rows.results||[]});
   }
 
   /* إعلانات المتجر */
@@ -964,11 +976,10 @@ async function api(req, env, url) {
         return error("أحد المنتجات غير متوفر");
       }
 
-      if (quantity > number(product.stock)) {
-        return error("الكمية غير متوفرة للمنتج: " + product.name);
-      }
 
-      const line = money(number(product.price) * quantity);
+      const deal = await db.prepare("SELECT min_quantity,deal_price FROM quantity_deals WHERE product_id=? AND active=1 AND min_quantity<=? ORDER BY (deal_price/min_quantity) ASC LIMIT 1").bind(productId, quantity).first();
+      const dealLine = deal ? (Math.floor(quantity / number(deal.min_quantity)) * money(deal.deal_price) + (quantity % number(deal.min_quantity)) * money(product.price)) : money(number(product.price) * quantity);
+      const line = money(dealLine);
       subtotal += line;
 
       normalized.push({
@@ -982,6 +993,10 @@ async function api(req, env, url) {
     }
 
     subtotal = money(subtotal);
+    const minimumOrder = Math.max(0, number(await getSetting(db, "minimum_order", "0")));
+    if (subtotal < minimumOrder) {
+      return error("الحد الأدنى للطلب " + money(minimumOrder) + " د.ل، أضف " + money(minimumOrder - subtotal) + " د.ل لإكمال الطلب");
+    }
 
     let couponCode = "";
     let couponDiscountValue = 0;
@@ -1058,13 +1073,9 @@ async function api(req, env, url) {
       money(couponDiscountValue + pointsDiscount)
     );
 
-    const normalDelivery = money(
-      await getSetting(
-        db,
-        "delivery_fee",
-        env.DELIVERY_FEE || "15"
-      )
-    );
+    const baseDelivery = money(await getSetting(db, "delivery_fee", env.DELIVERY_FEE || "15"));
+    const areaFee = fulfillment === "delivery" ? await db.prepare("SELECT fee FROM area_delivery_fees WHERE LOWER(area)=LOWER(?) AND active=1").bind(text(d.area,100)).first() : null;
+    const normalDelivery = money(areaFee ? areaFee.fee : baseDelivery);
 
     const free = fulfillment === "delivery"
       ? await getFreeDelivery(db, subtotal)
@@ -1103,18 +1114,7 @@ async function api(req, env, url) {
     const guards = [];
     const guardValues = [];
 
-    for (const item of normalized) {
-      guards.push(`
-        EXISTS(
-          SELECT 1 FROM products
-          WHERE id=?
-            AND active=1
-            AND stock>=?
-            AND (deleted_at IS NULL OR deleted_at='')
-        )
-      `);
-      guardValues.push(item.product_id, item.quantity);
-    }
+
 
     if (couponCode) {
       guards.push(`
@@ -1183,22 +1183,7 @@ async function api(req, env, url) {
       )
     );
 
-    for (const item of normalized) {
-      statements.push(
-        db.prepare(`
-          UPDATE products
-          SET stock=stock-?
-          WHERE id=?
-            AND active=1
-            AND stock>=?
-            AND (deleted_at IS NULL OR deleted_at='')
-        `).bind(
-          item.quantity,
-          item.product_id,
-          item.quantity
-        )
-      );
-    }
+
 
     if (couponCode) {
       statements.push(
@@ -1359,12 +1344,62 @@ async function api(req, env, url) {
     }
   }
 
+  /* متابعة طلب عامة: يلزم رقم الطلب ورقم الهاتف معاً */
+  if (path === "/api/orders/track" && method === "POST") {
+    const d = await body(req);
+    const id = integer(d.order_id);
+    const phone = text(d.phone, 30).replace(/[^0-9+]/g, "");
+    if (!id || phone.length < 7) return error("أدخل رقم الطلب ورقم الهاتف");
+    const order = await db.prepare(`SELECT id,customer_name,phone,status,created_at,total,updated_at
+      FROM orders WHERE id=? AND REPLACE(REPLACE(phone,' ',''),'-','')=?
+      AND (deleted_at IS NULL OR deleted_at='')`).bind(id, phone).first();
+    if (!order) return error("لم نجد طلباً مطابقاً للبيانات", 404);
+    return json({ success:true, order: { id:order.id, status:order.status, created_at:order.created_at, updated_at:order.updated_at || order.created_at, total:order.total } });
+  }
+
+  if (path === "/api/orders/review" && method === "POST") {
+    const d = await body(req); const id = integer(d.order_id);
+    const phone = text(d.phone,30).replace(/[^0-9+]/g, ""); const rating = integer(d.rating);
+    if (!id || phone.length < 7 || rating < 1 || rating > 5) return error("بيانات التقييم غير مكتملة");
+    const order = await db.prepare("SELECT id,status FROM orders WHERE id=? AND phone=? AND (deleted_at IS NULL OR deleted_at='')").bind(id,phone).first();
+    if (!order) return error("الطلب غير موجود",404);
+    if (!['completed','مكتمل'].includes(String(order.status))) return error("يمكن تقييم الطلب بعد اكتماله فقط");
+    await db.prepare("INSERT INTO order_reviews(order_id,phone,rating,comment) VALUES(?,?,?,?) ON CONFLICT(order_id) DO UPDATE SET rating=excluded.rating,comment=excluded.comment,created_at=CURRENT_TIMESTAMP")
+      .bind(id,phone,rating,text(d.comment,1000)).run();
+    return json({success:true});
+  }
+
   /* من هنا بقية المسارات تتطلب دخول الإدارة */
   const admin = await adminOnly(req, env);
 
   if (!admin) {
     return error("غير مصرح لك بالدخول", 401);
   }
+
+  /* نسخة احتياطية JSON للبيانات الأساسية */
+  if (path === "/api/admin/backup" && method === "GET") {
+    const names=["products","categories","customers","customer_accounts","orders","order_extras","loyalty_points","point_transactions","coupons","customer_coupons","settings","store_banners","order_reviews","quantity_deals","area_delivery_fees","admin_logs"];
+    const backup={created_at:now(),tables:{}};
+    for(const name of names){const query=name==="customer_accounts" ? "SELECT phone,name,area,address,landmark,points,created_at FROM customer_accounts" : name==="customers" ? "SELECT id,name,phone,area,address,landmark,created_at,points FROM customers" : `SELECT * FROM ${name}`; const result=await db.prepare(query).all().catch(()=>({results:[]}));backup.tables[name]=result.results||[];}
+    return json({success:true,backup});
+  }
+  if (path === "/api/admin/logs" && method === "GET") {
+    const rows=await db.prepare("SELECT * FROM admin_logs ORDER BY id DESC LIMIT 200").all();
+    return json({success:true,logs:rows.results||[]});
+  }
+  if (path === "/api/admin/reviews" && method === "GET") {
+    const rows=await db.prepare("SELECT r.*,o.customer_name FROM order_reviews r LEFT JOIN orders o ON o.id=r.order_id ORDER BY r.created_at DESC LIMIT 200").all();
+    return json({success:true,reviews:rows.results||[]});
+  }
+  if (path === "/api/admin/area-fees" && method === "GET") {
+    const rows=await db.prepare("SELECT * FROM area_delivery_fees ORDER BY area").all(); return json({success:true,fees:rows.results||[]});
+  }
+  if (path === "/api/admin/area-fees" && method === "POST") {
+    const d=await body(req), area=text(d.area,100), fee=money(d.fee); if(!area||fee<0)return error("أدخل المنطقة ورسوم التوصيل");
+    await db.prepare("INSERT INTO area_delivery_fees(area,fee,active) VALUES(?,?,1) ON CONFLICT(area) DO UPDATE SET fee=excluded.fee,active=1").bind(area,fee).run(); return json({success:true});
+  }
+  const areaFeeMatch=path.match(/^\/api\/admin\/area-fees\/(\d+)$/);
+  if(areaFeeMatch&&method==="DELETE"){await db.prepare("DELETE FROM area_delivery_fees WHERE id=?").bind(Number(areaFeeMatch[1])).run();return json({success:true});}
 
   /* رفع صور المنتجات إلى PixelVault مع الإبقاء على الصور القديمة في D1 */
   if (path === "/api/admin/images" && method === "POST") {
@@ -1547,6 +1582,21 @@ async function api(req, env, url) {
     });
   }
 
+  /* ملخص يومي للمبيعات والطلبات والأصناف */
+  if (path === "/api/admin/reports/daily" && method === "GET") {
+    const day = text(url.searchParams.get("date") || new Date().toISOString().slice(0,10),10);
+    const totals = await db.prepare(`SELECT COUNT(*) orders_count,
+      SUM(CASE WHEN status IN ('completed','مكتمل') THEN total ELSE 0 END) sales,
+      SUM(CASE WHEN status IN ('cancelled','ملغي') THEN 1 ELSE 0 END) cancelled,
+      AVG(CASE WHEN status IN ('completed','مكتمل') THEN total END) average_order
+      FROM orders WHERE substr(created_at,1,10)=? AND (deleted_at IS NULL OR deleted_at='')`).bind(day).first();
+    const top = await db.prepare(`SELECT item.value->>'$.name' name, SUM(CAST(item.value->>'$.quantity' AS INTEGER)) quantity
+      FROM orders, json_each(orders.items_json) item
+      WHERE substr(orders.created_at,1,10)=? AND orders.status IN ('completed','مكتمل')
+      AND (orders.deleted_at IS NULL OR orders.deleted_at='') GROUP BY name ORDER BY quantity DESC LIMIT 10`).bind(day).all();
+    return json({success:true,date:day,summary:{orders:Number(totals?.orders_count||0),sales:money(totals?.sales),cancelled:Number(totals?.cancelled||0),average_order:money(totals?.average_order)},top_products:top.results||[]});
+  }
+
   /* منتجات الإدارة */
   if (path === "/api/admin/products" && method === "GET") {
     const rows = await db.prepare(`
@@ -1577,10 +1627,7 @@ async function api(req, env, url) {
       return error("اسم المنتج والسعر مطلوبان");
     }
 
-    const category = text(
-      d.category || d.category_id || "عام",
-      100
-    );
+    const category = text(d.category ?? d.category_id ?? "", 100);
 
     const values = [
       name,
@@ -1591,7 +1638,6 @@ async function api(req, env, url) {
         ? null
         : money(d.old_price),
       text(d.image_url, 2000),
-      integer(d.stock),
       d.is_offer || d.offer ? 1 : 0,
       d.is_best_seller || d.featured ? 1 : 0,
       d.active === false ? 0 : 1,
@@ -1602,7 +1648,7 @@ async function api(req, env, url) {
       const result = await db.prepare(`
         UPDATE products SET
           name=?,description=?,category=?,price=?,old_price=?,
-          image_url=?,stock=?,is_offer=?,is_best_seller=?,active=?,
+          image_url=?,is_offer=?,is_best_seller=?,active=?,
           purchase_price=?
         WHERE id=?
       `).bind(...values, productId).run();
@@ -1611,6 +1657,7 @@ async function api(req, env, url) {
         return error("المنتج غير موجود", 404);
       }
 
+      await db.prepare("INSERT INTO admin_logs(action,details) VALUES(?,?)").bind("product_update", "تعديل المنتج رقم " + productId + " - " + name).run().catch(()=>{});
       return json({ success: true, id: productId });
     }
 
@@ -1618,11 +1665,12 @@ async function api(req, env, url) {
       INSERT INTO products
       (
         name,description,category,price,old_price,image_url,
-        stock,is_offer,is_best_seller,active,purchase_price
+        is_offer,is_best_seller,active,purchase_price
       )
-      VALUES(?,?,?,?,?,?,?,?,?,?,?)
+      VALUES(?,?,?,?,?,?,?,?,?,?)
     `).bind(...values).run();
 
+    await db.prepare("INSERT INTO admin_logs(action,details) VALUES(?,?)").bind("product_create", "إضافة المنتج " + name).run().catch(()=>{});
     return json({
       success: true,
       id: result.meta.last_row_id
@@ -1685,11 +1733,30 @@ async function api(req, env, url) {
     /^\/api\/admin\/categories\/(\d+)$/
   );
 
-  if (categoryDelete && method === "DELETE") {
-    await db.prepare(
-      "UPDATE categories SET active=0 WHERE id=?"
-    ).bind(Number(categoryDelete[1])).run();
+  if (categoryDelete && method === "PUT") {
+    const d = await body(req);
+    const name = text(d.name, 100);
+    if (!name) return error("اسم القسم مطلوب");
+    try {
+      const old = await db.prepare("SELECT name FROM categories WHERE id=?").bind(Number(categoryDelete[1])).first();
+      await db.batch([
+        db.prepare("UPDATE categories SET name=?,active=? WHERE id=?").bind(name, d.active === false ? 0 : 1, Number(categoryDelete[1])),
+        db.prepare("UPDATE products SET category=? WHERE category=?").bind(name, old?.name || "")
+      ]);
+      await db.prepare("INSERT INTO admin_logs(action,details) VALUES(?,?)").bind("category_update", "تعديل القسم " + name).run().catch(()=>{});
+      return json({ success: true });
+    } catch { return error("اسم القسم مستخدم بالفعل"); }
+  }
 
+  if (categoryDelete && method === "DELETE") {
+    const id=Number(categoryDelete[1]);
+    const current=await db.prepare("SELECT name FROM categories WHERE id=?").bind(id).first();
+    if(!current) return error("القسم غير موجود",404);
+    await db.batch([
+      db.prepare("UPDATE products SET category='' WHERE category=?").bind(current.name),
+      db.prepare("DELETE FROM categories WHERE id=?").bind(id)
+    ]);
+    await db.prepare("INSERT INTO admin_logs(action,details) VALUES(?,?)").bind("category_delete", "حذف القسم " + current.name).run().catch(()=>{});
     return json({ success: true });
   }
 
@@ -1764,8 +1831,9 @@ async function api(req, env, url) {
 
     if (status !== "completed" || oldStatus === "مكتمل") {
       await db.prepare(
-        "UPDATE orders SET status=? WHERE id=?"
+        "UPDATE orders SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?"
       ).bind(newStatus, orderId).run();
+      await db.prepare("INSERT INTO admin_logs(action,details) VALUES(?,?)").bind("order_status", "تغيير حالة الطلب رقم " + orderId + " إلى " + newStatus).run().catch(()=>{});
 
       return json({ success: true });
     }
@@ -1787,7 +1855,7 @@ async function api(req, env, url) {
 
     const statements = [
       db.prepare(
-        "UPDATE orders SET status=? WHERE id=?"
+        "UPDATE orders SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?"
       ).bind(newStatus, orderId),
 
       db.prepare(`
@@ -1865,6 +1933,7 @@ async function api(req, env, url) {
     );
 
     await db.batch(statements);
+    await db.prepare("INSERT INTO admin_logs(action,details) VALUES(?,?)").bind("order_status", "اكتمل الطلب رقم " + orderId + " وتم احتساب نقاطه").run().catch(()=>{});
 
     return json({
       success: true,
@@ -1876,6 +1945,7 @@ async function api(req, env, url) {
     await db.prepare(
       "UPDATE orders SET deleted_at=? WHERE id=?"
     ).bind(now(), Number(orderMatch[1])).run();
+    await db.prepare("INSERT INTO admin_logs(action,details) VALUES(?,?)").bind("order_delete", "حذف الطلب رقم " + Number(orderMatch[1])).run().catch(()=>{});
 
     return json({ success: true });
   }
@@ -1888,6 +1958,7 @@ async function api(req, env, url) {
     await db.prepare(
       "UPDATE orders SET deleted_at=NULL WHERE id=?"
     ).bind(Number(restoreMatch[1])).run();
+    await db.prepare("INSERT INTO admin_logs(action,details) VALUES(?,?)").bind("order_restore", "استرجاع الطلب رقم " + Number(restoreMatch[1])).run().catch(()=>{});
 
     return json({ success: true });
   }
@@ -1912,6 +1983,7 @@ async function api(req, env, url) {
       customers.push(c);
     }
 
+    customers.sort((a,b)=>number(b.total_spent)-number(a.total_spent));
     return json({ success: true, customers });
   }
 
@@ -1989,6 +2061,22 @@ async function api(req, env, url) {
     ]);
     return json({ success: true });
   }
+
+  /* عروض الكميات: اشتر أكثر ووفر أكثر */
+  if (path === "/api/admin/quantity-deals" && method === "GET") {
+    const rows = await db.prepare("SELECT q.*,p.name product_name FROM quantity_deals q LEFT JOIN products p ON p.id=q.product_id ORDER BY q.id DESC").all();
+    return json({ success:true, deals:rows.results||[] });
+  }
+  if (path === "/api/admin/quantity-deals" && method === "POST") {
+    const d=await body(req), productId=integer(d.product_id), qty=integer(d.min_quantity), price=money(d.deal_price);
+    if(!productId || qty<2 || price<=0) return error("حدد المنتج والكمية وسعر العرض بشكل صحيح");
+    const product=await db.prepare("SELECT id FROM products WHERE id=? AND active=1").bind(productId).first();
+    if(!product) return error("المنتج غير موجود أو مخفي",404);
+    const result=await db.prepare("INSERT INTO quantity_deals(product_id,min_quantity,deal_price,active) VALUES(?,?,?,?)").bind(productId,qty,price,d.active===false?0:1).run();
+    return json({success:true,id:result.meta.last_row_id},201);
+  }
+  const quantityDealMatch=path.match(/^\/api\/admin\/quantity-deals\/(\d+)$/);
+  if(quantityDealMatch && method==="DELETE") { await db.prepare("DELETE FROM quantity_deals WHERE id=?").bind(Number(quantityDealMatch[1])).run(); return json({success:true}); }
 
   /* الكوبونات */
   if (path === "/api/admin/coupons" && method === "GET") {
@@ -2139,6 +2227,7 @@ async function api(req, env, url) {
     const allowed = [
       "store_name",
       "delivery_fee",
+      "minimum_order",
       "free_delivery_enabled",
       "free_delivery_minimum",
       "free_delivery_until",
