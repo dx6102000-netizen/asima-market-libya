@@ -219,6 +219,7 @@ async function getTier(db, spent) {
   if (spent >= bronze) return "برونزي";
   return "عادي";
 }
+
 function parseItems(value) {
   try {
     const result = JSON.parse(value || "[]");
@@ -437,7 +438,7 @@ async function publicConfig(db, env) {
 async function api(req, env, url) {
   const db = env.DB;
   const path = url.pathname.replace(/\/+$/, "") || "/";
-    const method = req.method;
+  const method = req.method;
 
   if (path === "/api/health" && method === "GET") {
     return json({
@@ -526,8 +527,7 @@ async function api(req, env, url) {
     const existingAccount = await db.prepare(
       "SELECT phone FROM customer_accounts WHERE phone=?"
     ).bind(phone).first();
-
-    if (existingAccount) {
+        if (existingAccount) {
       return error("رقم الهاتف لديه حساب بالفعل");
     }
 
@@ -658,7 +658,7 @@ async function api(req, env, url) {
     return json({
       success: true,
       token,
-            customer
+      customer
     });
   }
 
@@ -878,7 +878,7 @@ async function api(req, env, url) {
     const user = await customerOnly(req, env);
 
     if (authorization && !user) {
-            return error("انتهت جلسة الدخول. سجل دخولك من جديد", 401);
+      return error("انتهت جلسة الدخول. سجل دخولك من جديد", 401);
     }
 
     const phone = text(
@@ -1098,7 +1098,7 @@ async function api(req, env, url) {
     if (couponCode) {
       guards.push(`
         EXISTS(
-                  SELECT 1 FROM coupons
+          SELECT 1 FROM coupons
           WHERE code=?
             AND active=1
             AND (usage_limit=0 OR used_count<usage_limit)
@@ -1270,7 +1270,30 @@ async function api(req, env, url) {
 
       return json({
         success: true,
-        message: "تم استلام طلبك بنجاح",
+        message: "تم تسجيل طلبك بنجاح، يرجى إكمال التأكيد عبر واتساب",
+        order_id: orderId,
+        order_number: orderId,
+        whatsapp_number: env.WHATSAPP_NUMBER || "218945000537",
+        customer: {
+          name: customerName,
+          phone,
+          area: text(d.area, 100),
+          address,
+          landmark: text(d.landmark, 200),
+          fulfillment
+        },
+        items: normalized.map(item => ({
+          id: item.product_id,
+          name: item.name,
+          price: item.price,
+          quantity: item.quantity,
+          line_total: item.line_total
+        })),
+        subtotal,
+        discount: finalDiscount,
+        delivery_fee: delivery,
+        total,
+        status: "جديد",
         order: {
           id: orderId,
           order_number: orderId,
@@ -1318,10 +1341,11 @@ async function api(req, env, url) {
     }
 
     if (!env.PIXELVAULT_API_KEY) {
-            return error("مفتاح تخزين الصور PIXELVAULT_API_KEY غير مضبوط في Cloudflare", 500);
+      return error("مفتاح رفع الصور غير مضبوط في Cloudflare", 500);
     }
 
     let form;
+
     try {
       form = await req.formData();
     } catch {
@@ -1329,25 +1353,47 @@ async function api(req, env, url) {
     }
 
     const file = form.get("image") || form.get("file");
+
     if (!file || typeof file.arrayBuffer !== "function") {
       return error("اختر صورة أولاً");
     }
 
-    // الخطة المجانية في PixelVault تسمح بملف حتى 5 ميجابايت.
     if (file.size <= 0 || file.size > 5 * 1024 * 1024) {
       return error("حجم الصورة يجب ألا يتجاوز 5 ميجابايت");
     }
 
-    const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
+    const allowedTypes = [
+      "image/jpeg",
+      "image/png",
+      "image/webp"
+    ];
+
     if (!allowedTypes.includes(file.type)) {
       return error("الصيغ المسموحة: JPG وPNG وWEBP فقط");
     }
 
     const imageData = new Uint8Array(await file.arrayBuffer());
-    const isJpeg = imageData[0] === 0xFF && imageData[1] === 0xD8 && imageData[2] === 0xFF;
-    const isPng = imageData[0] === 0x89 && imageData[1] === 0x50 && imageData[2] === 0x4E && imageData[3] === 0x47;
-    const isWebp = imageData[0] === 0x52 && imageData[1] === 0x49 && imageData[2] === 0x46 && imageData[3] === 0x46 &&
-      imageData[8] === 0x57 && imageData[9] === 0x45 && imageData[10] === 0x42 && imageData[11] === 0x50;
+
+    const isJpeg =
+      imageData[0] === 0xFF &&
+      imageData[1] === 0xD8 &&
+      imageData[2] === 0xFF;
+
+    const isPng =
+      imageData[0] === 0x89 &&
+      imageData[1] === 0x50 &&
+      imageData[2] === 0x4E &&
+      imageData[3] === 0x47;
+
+    const isWebp =
+      imageData[0] === 0x52 &&
+      imageData[1] === 0x49 &&
+      imageData[2] === 0x46 &&
+      imageData[3] === 0x46 &&
+      imageData[8] === 0x57 &&
+      imageData[9] === 0x45 &&
+      imageData[10] === 0x42 &&
+      imageData[11] === 0x50;
 
     if (
       (file.type === "image/jpeg" && !isJpeg) ||
@@ -1358,52 +1404,67 @@ async function api(req, env, url) {
     }
 
     try {
-      const pixelVaultForm = new FormData();
-      const filename = text(file.name || "capital-market-image", 180);
-      pixelVaultForm.append(
+      const uploadForm = new FormData();
+      const safeName = text(file.name || "image", 100)
+        .replace(/[^a-zA-Z0-9._-]/g, "_");
+
+      uploadForm.append(
         "file",
         new Blob([imageData], { type: file.type }),
-        filename
+        safeName
       );
 
-      const uploadResponse = await fetch("https://api.pixelvault.dev/v1/images", {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer " + env.PIXELVAULT_API_KEY
-        },
-        body: pixelVaultForm
-      });
+      const uploadResponse = await fetch(
+        "https://api.pixelvault.dev/v1/images",
+        {
+          method: "POST",
+          headers: {
+            "Authorization": "Bearer " + env.PIXELVAULT_API_KEY
+          },
+          body: uploadForm
+        }
+      );
 
-      let uploadResult = {};
+      let uploadResult;
+
       try {
         uploadResult = await uploadResponse.json();
       } catch {
-        uploadResult = {};
+        uploadResult = null;
       }
 
       if (!uploadResponse.ok) {
-        const message = uploadResult?.error?.message ||
-          uploadResult?.message || "رفض مزود الصور عملية الرفع";
-        return error("فشل رفع الصورة إلى PixelVault: " + text(message, 180), uploadResponse.status >= 500 ? 502 : 400);
+        const providerMessage =
+          uploadResult?.message ||
+          uploadResult?.error ||
+          "رفض مزود الصور عملية الرفع";
+
+        return error(
+          "فشل رفع الصورة إلى PixelVault: " + text(providerMessage, 180),
+          uploadResponse.status >= 500 ? 502 : 400
+        );
       }
 
       const imageUrl = text(uploadResult?.data?.url, 2000);
-      const imageId = text(uploadResult?.data?.id, 200);
+      const imageId = text(uploadResult?.data?.id || "", 200);
 
-      if (!imageUrl || !/^https:\/\/img\.pixelvault\.dev\//i.test(imageUrl)) {
-        return error("تم الاتصال بمخزن الصور لكن لم يرجع رابط صورة صالحاً", 502);
+      if (!imageUrl || !/^https:\/\/[^ ]+$/i.test(imageUrl)) {
+        return error("تم الاتصال بمزود الصور لكن لم يرجع رابط صورة صالحاً", 502);
       }
 
       return json({
         success: true,
         image_url: imageUrl,
-        id: imageId,
-        image_key: imageId,
+        id: imageId || imageUrl,
+        image_key: imageId || imageUrl,
         message: "تم رفع الصورة بنجاح"
       }, 201);
 
     } catch (e) {
-      return error("تعذر رفع الصورة: " + text(e?.message || e, 200), 502);
+      return error(
+        "تعذر رفع الصورة إلى PixelVault: " + text(e?.message || "خطأ غير معروف", 180),
+        502
+      );
     }
   }
 
@@ -1538,7 +1599,7 @@ async function api(req, env, url) {
   );
 
   if (productDelete && method === "DELETE") {
-        await db.prepare(`
+    await db.prepare(`
       UPDATE products
       SET active=0,deleted_at=?
       WHERE id=?
@@ -1581,7 +1642,7 @@ async function api(req, env, url) {
       }, 201);
 
     } catch {
-      return error("اسم القسم موجود مسبقاً");
+            return error("اسم القسم موجود مسبقاً");
     }
   }
 
@@ -1758,7 +1819,7 @@ async function api(req, env, url) {
           orderId
         )
       );
-          }
+    }
 
     statements.push(
       db.prepare(`
