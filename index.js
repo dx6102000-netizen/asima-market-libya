@@ -1,4 +1,3 @@
-
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
@@ -11,7 +10,7 @@ const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: CORS });
 
 const error = (message, status = 400) =>
-  json({ success: false, message }, status);
+  json({ success: false, message, error: message }, status);
 
 const now = () => new Date().toISOString();
 const text = (v, max = 500) => String(v ?? "").trim().slice(0, max);
@@ -98,9 +97,15 @@ function decode(value) {
   return JSON.parse(decodeURIComponent(escape(raw)));
 }
 
+function encodeBytes(bytes) {
+  return btoa(String.fromCharCode(...new Uint8Array(bytes)))
+    .replace(/=/g, "")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_");
+}
+
 async function makeToken(payload, secret) {
   const head = encode({ alg: "HS256", typ: "JWT" });
-
   const data = encode({
     ...payload,
     exp: Date.now() + 7 * 24 * 60 * 60 * 1000
@@ -123,13 +128,6 @@ async function makeToken(payload, secret) {
   );
 
   return content + "." + encodeBytes(signature);
-}
-
-function encodeBytes(bytes) {
-  return btoa(String.fromCharCode(...new Uint8Array(bytes)))
-    .replace(/=/g, "")
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_");
 }
 
 async function getUser(req, env) {
@@ -198,18 +196,6 @@ async function setSetting(db, key, value) {
   `).bind(key, String(value)).run();
 }
 
-async function getTier(db, spent) {
-  const bronze = number(await getSetting(db, "tier_bronze", "500"));
-  const silver = number(await getSetting(db, "tier_silver", "1500"));
-  const gold = number(await getSetting(db, "tier_gold", "3000"));
-
-  if (spent >= gold) return "ذهبي";
-  if (spent >= silver) return "فضي";
-  if (spent >= bronze) return "برونزي";
-
-  return "عادي";
-}
-
 async function getSettings(db) {
   const rows = await db.prepare(
     "SELECT key,value FROM settings"
@@ -221,6 +207,17 @@ async function getSettings(db) {
   }
 
   return result;
+}
+
+async function getTier(db, spent) {
+  const bronze = number(await getSetting(db, "tier_bronze", "500"));
+  const silver = number(await getSetting(db, "tier_silver", "1500"));
+  const gold = number(await getSetting(db, "tier_gold", "3000"));
+
+  if (spent >= gold) return "ذهبي";
+  if (spent >= silver) return "فضي";
+  if (spent >= bronze) return "برونزي";
+  return "عادي";
 }
 
 function parseItems(value) {
@@ -235,15 +232,16 @@ function parseItems(value) {
 function orderStatus(value) {
   const map = {
     "جديد": "pending",
+    "قيد الانتظار": "pending",
     "قيد التجهيز": "processing",
     "قيد التوصيل": "delivery",
     "مكتمل": "completed",
     "ملغي": "cancelled",
-    "pending": "pending",
-    "processing": "processing",
-    "delivery": "delivery",
-    "completed": "completed",
-    "cancelled": "cancelled"
+    pending: "pending",
+    processing: "processing",
+    delivery: "delivery",
+    completed: "completed",
+    cancelled: "cancelled"
   };
 
   return map[value] || "pending";
@@ -282,7 +280,9 @@ async function getFreeDelivery(db, subtotal) {
 
   const active = enabled === "true" || enabled === "1";
   const untilTime = until ? new Date(until).getTime() : 0;
-  const notExpired = !until || (Number.isFinite(untilTime) && untilTime > Date.now());
+  const notExpired =
+    !until ||
+    (Number.isFinite(untilTime) && untilTime > Date.now());
 
   return active && notExpired && subtotal > minimum;
 }
@@ -293,15 +293,20 @@ async function findCustomer(db, phone) {
   ).bind(phone).first();
 }
 
+async function getCustomerPoints(db, phone, fallback = 0) {
+  const row = await db.prepare(`
+    SELECT points FROM loyalty_points WHERE phone=?
+  `).bind(phone).first();
+
+  return Math.max(0, number(row?.points ?? fallback));
+}
+
 /*
- * مزامنة النقاط في الجداول الثلاثة:
- * customers
- * loyalty_points
- * customer_accounts
- */
+  إضافة أو خصم النقاط مع مزامنة الجداول الثلاثة.
+  تستخدم للإدارة والحركات اليدوية.
+*/
 async function addPoints(db, phone, points, description, orderId = null) {
   points = Math.trunc(number(points));
-
   if (!phone || !points) return;
 
   await db.batch([
@@ -344,10 +349,7 @@ function couponDiscount(coupon, subtotal) {
       subtotal * number(coupon.discount_value) / 100;
 
     if (number(coupon.max_discount) > 0) {
-      discount = Math.min(
-        discount,
-        number(coupon.max_discount)
-      );
+      discount = Math.min(discount, number(coupon.max_discount));
     }
 
     return money(Math.min(subtotal, discount));
@@ -366,6 +368,76 @@ async function getPointsRate(db) {
   );
 }
 
+async function getCustomerSummary(db, phone) {
+  const customer = await findCustomer(db, phone);
+  if (!customer) return null;
+
+  const points = await getCustomerPoints(
+    db,
+    phone,
+    customer.points
+  );
+
+  const spent = await db.prepare(`
+    SELECT COALESCE(SUM(total),0) AS total
+    FROM orders
+    WHERE phone=?
+      AND status='مكتمل'
+      AND (deleted_at IS NULL OR deleted_at='')
+  `).bind(phone).first();
+
+  const totalSpent = money(spent?.total || 0);
+
+  return {
+    ...customer,
+    points,
+    total_spent: totalSpent,
+    tier: await getTier(db, totalSpent)
+  };
+}
+
+/* بيانات الواجهة العامة */
+async function publicConfig(db, env) {
+  const settings = await getSettings(db);
+
+  const bannersResult = await db.prepare(`
+    SELECT id,image_url,active,sort_order
+    FROM store_banners
+    WHERE active=1
+    ORDER BY sort_order,id DESC
+  `).all();
+
+  const banners = bannersResult.results || [];
+
+  return {
+    success: true,
+    config: {
+      storeName: settings.store_name || env.STORE_NAME || "العاصمة ماركت",
+      welcomeMessage: settings.welcome_message || "",
+      announcementText: settings.announcement_text || "",
+      announcementEnabled:
+        settings.announcement_enabled === "true" ||
+        settings.announcement_enabled === "1",
+      deliveryFee: number(settings.delivery_fee ?? env.DELIVERY_FEE ?? 15),
+      freeDeliveryEnabled:
+        settings.free_delivery_enabled === "true" ||
+        settings.free_delivery_enabled === "1",
+      freeDeliveryUntil: settings.free_delivery_until || "",
+      freeDeliveryMinimum: number(
+        settings.free_delivery_minimum ?? env.FREE_DELIVERY_MINIMUM ?? 50
+      ),
+      ordersPaused:
+        settings.orders_paused === "true" ||
+        settings.orders_paused === "1",
+      storeLogo: settings.store_logo || "",
+      storeCover: settings.store_cover || "",
+      whatsappNumber: env.WHATSAPP_NUMBER || "",
+      currency: env.CURRENCY || "د.ل",
+      banners
+    }
+  };
+}
+
 async function api(req, env, url) {
   const db = env.DB;
   const path = url.pathname.replace(/\/+$/, "") || "/";
@@ -379,7 +451,7 @@ async function api(req, env, url) {
     });
   }
 
-  // تسجيل دخول الإدارة
+  /* تسجيل دخول الإدارة */
   if (path === "/api/admin/login" && method === "POST") {
     const d = await body(req);
 
@@ -399,16 +471,22 @@ async function api(req, env, url) {
     return json({ success: true, token });
   }
 
-  // تسجيل حساب زبون جديد
-  if (path === "/api/customer/register" && method === "POST") {
+  /* تسجيل حساب زبون: المسار القديم والجديد */
+  if (
+    ["/api/customer/register", "/api/auth/register"].includes(path) &&
+    method === "POST"
+  ) {
     const d = await body(req);
-
     const name = text(d.name, 100);
     const phone = text(d.phone, 30);
     const password = String(d.password || "");
 
     if (!name || !phone || password.length < 6) {
       return error("أدخل الاسم ورقم الهاتف وكلمة مرور من 6 أحرف على الأقل");
+    }
+
+    if (!env.JWT_SECRET) {
+      return error("إعدادات تسجيل الدخول غير مكتملة", 500);
     }
 
     const existingAccount = await db.prepare(
@@ -422,17 +500,17 @@ async function api(req, env, url) {
     const existingCustomer = await findCustomer(db, phone);
     const credentials = await createPassword(password);
 
-    const customerPoints = Math.max(
-      0,
-      number(existingCustomer?.points)
+    const oldPoints = await getCustomerPoints(
+      db,
+      phone,
+      existingCustomer?.points || 0
     );
 
     if (existingCustomer) {
       await db.batch([
         db.prepare(`
           UPDATE customers
-          SET name=?,address=?,area=?,landmark=?,
-              password_hash=?
+          SET name=?,address=?,area=?,landmark=?,password_hash=?
           WHERE phone=?
         `).bind(
           name,
@@ -455,13 +533,13 @@ async function api(req, env, url) {
           text(d.area, 100),
           text(d.address, 300),
           text(d.landmark, 200),
-          customerPoints
+          oldPoints
         ),
 
         db.prepare(`
           INSERT OR IGNORE INTO loyalty_points(phone,points)
           VALUES(?,?)
-        `).bind(phone, customerPoints)
+        `).bind(phone, oldPoints)
       ]);
     } else {
       await db.batch([
@@ -507,8 +585,11 @@ async function api(req, env, url) {
     return json({ success: true, token }, 201);
   }
 
-  // دخول الزبون
-  if (path === "/api/customer/login" && method === "POST") {
+  /* دخول الزبون: المسار القديم والجديد */
+  if (
+    ["/api/customer/login", "/api/auth/login"].includes(path) &&
+    method === "POST"
+  ) {
     const d = await body(req);
     const phone = text(d.phone, 30);
     const password = String(d.password || "");
@@ -530,12 +611,12 @@ async function api(req, env, url) {
       env.JWT_SECRET
     );
 
-    const customer = await findCustomer(db, phone);
+    const customer = await getCustomerSummary(db, phone);
 
     return json({ success: true, token, customer });
   }
 
-  // المنتجات العامة
+  /* المنتجات العامة */
   if (path === "/api/products" && method === "GET") {
     const rows = await db.prepare(`
       SELECT id,name,description,category,
@@ -556,7 +637,7 @@ async function api(req, env, url) {
     });
   }
 
-  // الأقسام
+  /* الأقسام العامة */
   if (path === "/api/categories" && method === "GET") {
     const rows = await db.prepare(`
       SELECT id,name,sort_order,active
@@ -571,7 +652,7 @@ async function api(req, env, url) {
     });
   }
 
-  // إعلانات المتجر
+  /* إعلانات المتجر */
   if (path === "/api/banners" && method === "GET") {
     const rows = await db.prepare(`
       SELECT id,image_url,image_key,active,sort_order,created_at
@@ -586,72 +667,68 @@ async function api(req, env, url) {
     });
   }
 
-  // إعدادات العرض العام
-  if (path === "/api/settings/public" && method === "GET") {
-    const all = await getSettings(db);
+  /* إعدادات المتجر العامة */
+  if (
+    ["/api/config", "/api/settings/public"].includes(path) &&
+    method === "GET"
+  ) {
+    const result = await publicConfig(db, env);
+    const settings = await getSettings(db);
 
-    const allowed = [
-      "store_name",
-      "delivery_fee",
-      "free_delivery_enabled",
-      "free_delivery_until",
-      "free_delivery_minimum",
-      "orders_paused",
-      "welcome_message",
-      "announcement_text",
-      "announcement_enabled",
-      "store_logo",
-      "store_cover"
-    ];
+    result.settings = {
+      ...settings,
+      whatsapp_number: env.WHATSAPP_NUMBER || "",
+      currency: env.CURRENCY || "د.ل"
+    };
 
-    const settings = {};
-
-    for (const key of allowed) {
-      settings[key] = all[key] ?? "";
-    }
-
-    settings.whatsapp_number = env.WHATSAPP_NUMBER || "";
-    settings.currency = env.CURRENCY || "د.ل";
-
-    return json({ success: true, settings });
+    return json(result);
   }
 
-  // بيانات حساب الزبون
-  if (path === "/api/customer/me" && method === "GET") {
+  /* بيانات حساب الزبون */
+  if (
+    ["/api/customer/me", "/api/auth/me"].includes(path) &&
+    method === "GET"
+  ) {
     const user = await customerOnly(req, env);
-
     if (!user) return error("سجل دخولك أولاً", 401);
 
-    const customer = await findCustomer(db, user.phone);
-
+    const customer = await getCustomerSummary(db, user.phone);
     if (!customer) return error("الحساب غير موجود", 404);
 
-    const pointsRow = await db.prepare(`
-      SELECT points FROM loyalty_points WHERE phone=?
-    `).bind(user.phone).first();
+    delete customer.password_hash;
 
-    if (pointsRow) {
-      customer.points = number(pointsRow.points);
-    }
-
-    const spent = await db.prepare(`
-      SELECT COALESCE(SUM(total),0) AS total
-      FROM orders
-      WHERE phone=?
-        AND status='مكتمل'
-        AND (deleted_at IS NULL OR deleted_at='')
-    `).bind(user.phone).first();
-
-    customer.total_spent = money(spent?.total || 0);
-    customer.tier = await getTier(db, customer.total_spent);
-
-    return json({ success: true, customer });
+    return json({ success: true, customer, user: customer });
   }
 
-  // طلبات الزبون
+  /* نقاط الزبون وسجل الحركات */
+  if (path === "/api/account/points" && method === "GET") {
+    const user = await customerOnly(req, env);
+    if (!user) return error("سجل دخولك أولاً", 401);
+
+    const customer = await getCustomerSummary(db, user.phone);
+    if (!customer) return error("الحساب غير موجود", 404);
+
+    const rows = await db.prepare(`
+      SELECT id,order_id,points,description,created_at
+      FROM point_transactions
+      WHERE phone=?
+      ORDER BY created_at DESC,id DESC
+      LIMIT 50
+    `).bind(user.phone).all();
+
+    return json({
+      success: true,
+      points: number(customer.points),
+      tier: customer.tier,
+      total_spent: customer.total_spent,
+      transactions: rows.results || [],
+      logs: rows.results || []
+    });
+  }
+
+  /* طلبات الزبون */
   if (path === "/api/customer/orders" && method === "GET") {
     const user = await customerOnly(req, env);
-
     if (!user) return error("سجل دخولك أولاً", 401);
 
     const rows = await db.prepare(`
@@ -664,16 +741,16 @@ async function api(req, env, url) {
 
     const orders = (rows.results || []).map(order => ({
       ...order,
+      order_number: order.id,
       items: parseItems(order.items_json)
     }));
 
     return json({ success: true, orders });
   }
 
-  // تعديل الملف الشخصي
+  /* تعديل الملف الشخصي */
   if (path === "/api/customer/profile" && method === "PATCH") {
     const user = await customerOnly(req, env);
-
     if (!user) return error("سجل دخولك أولاً", 401);
 
     const d = await body(req);
@@ -703,7 +780,7 @@ async function api(req, env, url) {
     return json({ success: true });
   }
 
-  // فحص الكوبون
+  /* فحص الكوبون */
   if (path === "/api/coupons/check" && method === "POST") {
     const d = await body(req);
     const code = text(d.code, 50).toUpperCase();
@@ -731,11 +808,12 @@ async function api(req, env, url) {
     return json({
       success: true,
       code,
-      discount: couponDiscount(coupon, subtotal)
+      discount: couponDiscount(coupon, subtotal),
+      message: "الكوبون صالح"
     });
   }
 
-  // إنشاء طلب
+  /* إنشاء طلب وحجز الموارد داخل D1 batch واحدة */
   if (path === "/api/orders" && method === "POST") {
     const paused = await getSetting(db, "orders_paused", "false");
 
@@ -744,14 +822,36 @@ async function api(req, env, url) {
     }
 
     const d = await body(req);
-    const items = Array.isArray(d.items) ? d.items : [];
+    const inputItems = Array.isArray(d.items) ? d.items : [];
 
-    if (!items.length) return error("السلة فارغة");
+    if (!inputItems.length) return error("السلة فارغة");
 
+    const authorization = req.headers.get("Authorization");
     const user = await customerOnly(req, env);
-    const phone = text(d.customer_phone || d.phone, 30);
-    const customerName = text(d.customer_name || d.name, 100);
-    const address = text(d.address, 300);
+
+    if (authorization && !user) {
+      return error("انتهت جلسة الدخول. سجل دخولك من جديد", 401);
+    }
+
+    const phone = text(
+      user?.phone || d.customer_phone || d.phone,
+      30
+    );
+
+    const customerName = text(
+      d.customer_name || d.name,
+      100
+    );
+
+    const fulfillment =
+      text(d.fulfillment || "delivery", 30) === "pickup"
+        ? "pickup"
+        : "delivery";
+
+    const address = text(
+      d.address || (fulfillment === "pickup" ? "استلام من المتجر" : ""),
+      300
+    );
 
     if (!phone || !customerName || !address) {
       return error("أدخل الاسم ورقم الهاتف والعنوان");
@@ -763,17 +863,33 @@ async function api(req, env, url) {
       return error("رقم الهاتف لا يطابق الحساب المسجل", 403);
     }
 
-    const normalized = [];
-    let subtotal = 0;
+    /*
+      دمج تكرار المنتج في السلة قبل فحص المخزون.
+    */
+    const quantities = new Map();
 
-    for (const item of items) {
-      const productId = integer(item.product_id || item.id);
+    for (const item of inputItems) {
+      const productId = integer(item.id ?? item.product_id);
       const quantity = integer(item.quantity);
 
       if (!productId || quantity < 1 || quantity > 100) {
         return error("بيانات أحد المنتجات غير صحيحة");
       }
 
+      quantities.set(
+        productId,
+        (quantities.get(productId) || 0) + quantity
+      );
+
+      if (quantities.get(productId) > 100) {
+        return error("الكمية المطلوبة كبيرة جداً");
+      }
+    }
+
+    const normalized = [];
+    let subtotal = 0;
+
+    for (const [productId, quantity] of quantities.entries()) {
       const product = await db.prepare(`
         SELECT * FROM products
         WHERE id=?
@@ -804,13 +920,17 @@ async function api(req, env, url) {
 
     subtotal = money(subtotal);
 
-    let couponDiscountValue = 0;
+    /* التحقق من الكوبون */
     let couponCode = "";
+    let couponDiscountValue = 0;
 
-    if (d.coupon_code) {
-      couponCode = text(d.coupon_code, 50).toUpperCase();
+    const requestedCoupon = text(
+      d.coupon_code || d.coupon,
+      50
+    ).toUpperCase();
 
-      const coupon = await getCoupon(db, couponCode);
+    if (requestedCoupon) {
+      const coupon = await getCoupon(db, requestedCoupon);
 
       if (
         !coupon ||
@@ -824,20 +944,27 @@ async function api(req, env, url) {
         return error("الكوبون غير صالح لهذا الطلب");
       }
 
+      couponCode = requestedCoupon;
       couponDiscountValue = couponDiscount(coupon, subtotal);
     }
 
+    /* حساب النقاط */
     let pointsUsed = 0;
     let pointsDiscount = 0;
 
-    if (customer && d.use_points) {
-      const pointsRow = await db.prepare(`
-        SELECT points FROM loyalty_points WHERE phone=?
-      `).bind(phone).first();
+    const wantsPoints =
+      d.use_points === true ||
+      d.redeem_points === true ||
+      d.use_points === "true" ||
+      d.redeem_points === "true" ||
+      d.use_points === 1 ||
+      d.redeem_points === 1;
 
-      const available = Math.max(
-        0,
-        number(pointsRow?.points ?? customer.points)
+    if (customer && wantsPoints) {
+      const available = await getCustomerPoints(
+        db,
+        phone,
+        customer.points
       );
 
       const requested = Math.min(
@@ -851,25 +978,15 @@ async function api(req, env, url) {
       pointsDiscount = money((pointsUsed / 100) * redeemRate);
     }
 
-    // لا يسمح بأن يتجاوز مجموع الخصومات قيمة المنتجات
-    const totalDiscount = Math.min(
-      subtotal,
-      money(couponDiscountValue + pointsDiscount)
-    );
-
-    // إذا تجاوز الخصم قيمة المنتجات، نقلل النقاط المستخدمة
-    if (pointsDiscount > 0 && couponDiscountValue + pointsDiscount > subtotal) {
-      const remainingForPoints = Math.max(
-        0,
-        subtotal - couponDiscountValue
-      );
-
+    /* منع تجاوز قيمة الخصومات لقيمة المنتجات */
+    if (couponDiscountValue + pointsDiscount > subtotal) {
+      const remaining = Math.max(0, subtotal - couponDiscountValue);
       const redeemRate = await getPointsRate(db);
 
       pointsUsed = redeemRate > 0
         ? Math.min(
             pointsUsed,
-            Math.floor((remainingForPoints / redeemRate) * 100 / 100) * 100
+            Math.floor((remaining / redeemRate) * 100 / 100) * 100
           )
         : 0;
 
@@ -881,6 +998,7 @@ async function api(req, env, url) {
       money(couponDiscountValue + pointsDiscount)
     );
 
+    /* التوصيل */
     const normalDelivery = money(
       await getSetting(
         db,
@@ -889,8 +1007,13 @@ async function api(req, env, url) {
       )
     );
 
-    const free = await getFreeDelivery(db, subtotal);
-    const delivery = free ? 0 : normalDelivery;
+    const free = fulfillment === "delivery"
+      ? await getFreeDelivery(db, subtotal)
+      : false;
+
+    const delivery = fulfillment === "pickup"
+      ? 0
+      : free ? 0 : normalDelivery;
 
     const total = Math.max(
       0,
@@ -906,92 +1029,69 @@ async function api(req, env, url) {
     ));
 
     const itemsJson = JSON.stringify(normalized);
-    const fulfillment = text(d.fulfillment || "delivery", 30);
     const payment = text(d.payment_method || "cash", 30);
 
-    const actualDeliveryCost = money(
-      await getSetting(db, "actual_delivery_cost", "0")
+    const actualDeliveryCost = fulfillment === "pickup"
+      ? 0
+      : money(await getSetting(db, "actual_delivery_cost", "0"));
+
+    const profit = money(
+      total - productCost - actualDeliveryCost
     );
 
     /*
-     * حجز المخزون أولاً بتحديث مشروط.
-     * إذا فشل حجز أي منتج، تتم إعادة الكميات التي حُجزت.
-     */
-    const reserved = [];
+      بناء شرط التحقق داخل INSERT نفسه.
+      إذا لم يعد المخزون أو الكوبون أو رصيد النقاط كافياً،
+      يحاول INSERT إدخال customer_name بقيمة NULL،
+      فيفشل شرط NOT NULL وتُلغى D1 batch كاملة.
+    */
+    const guards = [];
+    const guardValues = [];
 
-    try {
-      for (const item of normalized) {
-        const result = await db.prepare(`
-          UPDATE products
-          SET stock=stock-?
+    for (const item of normalized) {
+      guards.push(`
+        EXISTS(
+          SELECT 1 FROM products
           WHERE id=?
             AND active=1
             AND stock>=?
-        `).bind(
-          item.quantity,
-          item.product_id,
-          item.quantity
-        ).run();
+            AND (deleted_at IS NULL OR deleted_at='')
+        )
+      `);
+      guardValues.push(item.product_id, item.quantity);
+    }
 
-        if (number(result.meta?.changes) !== 1) {
-          for (const previous of reserved) {
-            await db.prepare(`
-              UPDATE products
-              SET stock=stock+?
-              WHERE id=?
-            `).bind(
-              previous.quantity,
-              previous.product_id
-            ).run();
-          }
-
-          return error(
-            "الكمية لم تعد متوفرة للمنتج: " + item.name
-          );
-        }
-
-        reserved.push(item);
-      }
-
-      // حجز استخدام الكوبون بشرط عدم تجاوز الحد
-      if (couponCode) {
-        const couponResult = await db.prepare(`
-          UPDATE coupons
-          SET used_count=used_count+1
+    if (couponCode) {
+      guards.push(`
+        EXISTS(
+          SELECT 1 FROM coupons
           WHERE code=?
             AND active=1
-            AND (
-              usage_limit=0
-              OR used_count<usage_limit
-            )
-            AND (
-              expires_at IS NULL
-              OR expires_at=''
-              OR expires_at>=?
-            )
-        `).bind(couponCode, created).run();
+            AND (usage_limit=0 OR used_count<usage_limit)
+            AND (expires_at IS NULL OR expires_at='' OR expires_at>=?)
+            AND min_subtotal<=?
+        )
+      `);
+      guardValues.push(couponCode, created, subtotal);
+    }
 
-        if (number(couponResult.meta?.changes) !== 1) {
-          throw new Error("تعذر استخدام الكوبون. تحقق من صلاحيته.");
-        }
-      }
+    if (customer && pointsUsed > 0) {
+      guards.push(`
+        COALESCE(
+          (SELECT points FROM loyalty_points WHERE phone=?),
+          (SELECT points FROM customers WHERE phone=?),
+          0
+        )>=?
+      `);
+      guardValues.push(phone, phone, pointsUsed);
+    }
 
-      // خصم النقاط من الرصيد الأساسي بشرط توفرها
-      if (customer && pointsUsed > 0) {
-        const pointResult = await db.prepare(`
-          UPDATE customers
-          SET points=points-?
-          WHERE phone=?
-            AND COALESCE(points,0)>=?
-        `).bind(pointsUsed, phone, pointsUsed).run();
+    const guardSQL = guards.length ? guards.join(" AND ") : "1=1";
 
-        if (number(pointResult.meta?.changes) !== 1) {
-          throw new Error("رصيد النقاط غير كافٍ");
-        }
-      }
+    const statements = [];
 
-      // إنشاء الطلب بعد نجاح الحجز
-      const orderResult = await db.prepare(`
+    statements.push(
+      db.prepare(`
         INSERT INTO orders
         (
           customer_name,phone,area,address,landmark,
@@ -1000,8 +1100,11 @@ async function api(req, env, url) {
           profit,product_cost,actual_delivery_cost,
           coupon_discount,points_discount,points_redeemed
         )
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        SELECT
+          CASE WHEN (${guardSQL}) THEN ? ELSE NULL END,
+          ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
       `).bind(
+        ...guardValues,
         customerName,
         phone,
         text(d.area, 100),
@@ -1016,58 +1119,125 @@ async function api(req, env, url) {
         itemsJson,
         created,
         payment,
-        money(total - productCost - actualDeliveryCost),
+        profit,
         productCost,
         actualDeliveryCost,
         couponDiscountValue,
         pointsDiscount,
         pointsUsed
-      ).run();
+      )
+    );
 
-      const orderId = orderResult.meta.last_row_id;
-
-      const statements = [];
-
-      if (customer && pointsUsed > 0) {
-        statements.push(
-          db.prepare(`
-            UPDATE loyalty_points
-            SET points=MAX(0,COALESCE(points,0)-?)
-            WHERE phone=?
-          `).bind(pointsUsed, phone),
-
-          db.prepare(`
-            UPDATE customer_accounts
-            SET points=MAX(0,COALESCE(points,0)-?)
-            WHERE phone=?
-          `).bind(pointsUsed, phone),
-
-          db.prepare(`
-            INSERT INTO point_transactions
-            (phone,order_id,points,description)
-            VALUES(?,?,?,?)
-          `).bind(
-            phone,
-            orderId,
-            -pointsUsed,
-            "استبدال نقاط في الطلب"
-          )
-        );
-      }
-
+    /* حجز المخزون بشرط توفر الكمية */
+    for (const item of normalized) {
       statements.push(
         db.prepare(`
-          INSERT INTO order_extras
-          (order_id,coupon_code,discount,earned_points)
-          VALUES(?,?,?,0)
+          UPDATE products
+          SET stock=stock-?
+          WHERE id=?
+            AND active=1
+            AND stock>=?
+            AND (deleted_at IS NULL OR deleted_at='')
         `).bind(
-          orderId,
-          couponCode,
-          finalDiscount
+          item.quantity,
+          item.product_id,
+          item.quantity
         )
       );
+    }
 
-      await db.batch(statements);
+    /* حجز الكوبون */
+    if (couponCode) {
+      statements.push(
+        db.prepare(`
+          UPDATE coupons
+          SET used_count=used_count+1
+          WHERE code=?
+            AND active=1
+            AND (usage_limit=0 OR used_count<usage_limit)
+            AND (expires_at IS NULL OR expires_at='' OR expires_at>=?)
+            AND min_subtotal<=?
+        `).bind(couponCode, created, subtotal)
+      );
+    }
+
+    /* خصم النقاط ومزامنة الأرصدة */
+    if (customer && pointsUsed > 0) {
+      statements.push(
+        db.prepare(`
+          UPDATE customers
+          SET points=MAX(0,COALESCE(points,0)-?)
+          WHERE phone=?
+            AND COALESCE(points,0)>=?
+        `).bind(pointsUsed, phone, pointsUsed),
+
+        db.prepare(`
+          INSERT INTO loyalty_points(phone,points)
+          VALUES(
+            ?,
+            MAX(
+              0,
+              COALESCE(
+                (SELECT points FROM loyalty_points WHERE phone=?),
+                (SELECT points FROM customers WHERE phone=?),
+                0
+              )-?
+            )
+          )
+          ON CONFLICT(phone) DO UPDATE SET
+            points=MAX(0,COALESCE(loyalty_points.points,0)-?)
+        `).bind(
+          phone,
+          phone,
+          phone,
+          pointsUsed,
+          pointsUsed
+        ),
+
+        db.prepare(`
+          UPDATE customer_accounts
+          SET points=MAX(0,COALESCE(points,0)-?)
+          WHERE phone=?
+        `).bind(pointsUsed, phone)
+      );
+    }
+
+    /* حفظ بيانات الخصم الإضافية */
+    statements.push(
+      db.prepare(`
+        INSERT INTO order_extras
+        (order_id,coupon_code,discount,earned_points)
+        VALUES((SELECT MAX(id) FROM orders),?,?,0)
+      `).bind(couponCode, finalDiscount)
+    );
+
+    /* تسجيل حركة استبدال النقاط */
+    if (customer && pointsUsed > 0) {
+      statements.push(
+        db.prepare(`
+          INSERT INTO point_transactions
+          (phone,order_id,points,description)
+          VALUES(
+            ?,
+            (SELECT MAX(id) FROM orders),
+            ?,
+            ?
+          )
+        `).bind(
+          phone,
+          -pointsUsed,
+          "استبدال نقاط في الطلب"
+        )
+      );
+    }
+
+    try {
+      const results = await db.batch(statements);
+      const orderId = results?.[0]?.meta?.last_row_id;
+
+      if (!orderId) {
+        throw new Error("لم يتم استلام رقم الطلب من قاعدة البيانات");
+      }
 
       return json({
         success: true,
@@ -1084,59 +1254,33 @@ async function api(req, env, url) {
       }, 201);
 
     } catch (e) {
-      // تعويض المخزون عند فشل إنشاء الطلب
-      for (const item of reserved) {
-        await db.prepare(`
-          UPDATE products
-          SET stock=stock+?
-          WHERE id=?
-        `).bind(
-          item.quantity,
-          item.product_id
-        ).run();
-      }
+      const message = String(e?.message || "");
 
-      // إعادة الكوبون إذا تم حجزه ولم يكتمل إنشاء الطلب
-      if (couponCode) {
-        await db.prepare(`
-          UPDATE coupons
-          SET used_count=MAX(0,used_count-1)
-          WHERE code=?
-        `).bind(couponCode).run();
-      }
-
-      // إعادة النقاط إذا تم خصمها ولم يكتمل الطلب
-      if (customer && pointsUsed > 0) {
-        await db.batch([
-          db.prepare(`
-            UPDATE customers
-            SET points=COALESCE(points,0)+?
-            WHERE phone=?
-          `).bind(pointsUsed, phone),
-
-          db.prepare(`
-            UPDATE loyalty_points
-            SET points=COALESCE(points,0)+?
-            WHERE phone=?
-          `).bind(pointsUsed, phone)
-        ]);
+      if (
+        message.includes("NOT NULL") ||
+        message.includes("UNIQUE") ||
+        message.includes("CHECK constraint")
+      ) {
+        return error(
+          "تعذر تأكيد الطلب؛ ربما تغير المخزون أو الكوبون أو رصيد النقاط. حدّث الصفحة وحاول مرة أخرى."
+        );
       }
 
       return error(
-        e?.message || "تعذر إنشاء الطلب. حاول مرة أخرى.",
+        "تعذر إنشاء الطلب: " + text(message, 250),
         400
       );
     }
   }
 
-  // بقية المسارات تتطلب دخول الإدارة
+  /* من هنا بقية المسارات تتطلب دخول الإدارة */
   const admin = await adminOnly(req, env);
 
   if (!admin) {
     return error("غير مصرح لك بالدخول", 401);
   }
 
-  // لوحة الإحصائيات
+  /* لوحة الإحصائيات */
   if (path === "/api/admin/dashboard" && method === "GET") {
     const products = await db.prepare(`
       SELECT COUNT(*) AS n
@@ -1172,16 +1316,16 @@ async function api(req, env, url) {
     return json({
       success: true,
       stats: {
-        products: products.n,
-        customers: customers.n,
-        orders: orders.n,
-        pending_orders: pending.n,
-        completed_sales: money(sales.n)
+        products: number(products?.n),
+        customers: number(customers?.n),
+        orders: number(orders?.n),
+        pending_orders: number(pending?.n),
+        completed_sales: money(sales?.n)
       }
     });
   }
 
-  // المنتجات في لوحة الإدارة
+  /* منتجات الإدارة */
   if (path === "/api/admin/products" && method === "GET") {
     const rows = await db.prepare(`
       SELECT *,
@@ -1232,13 +1376,17 @@ async function api(req, env, url) {
     ];
 
     if (productId) {
-      await db.prepare(`
+      const result = await db.prepare(`
         UPDATE products SET
           name=?,description=?,category=?,price=?,old_price=?,
           image_url=?,stock=?,is_offer=?,is_best_seller=?,active=?,
           purchase_price=?
         WHERE id=?
       `).bind(...values, productId).run();
+
+      if (number(result.meta?.changes) !== 1) {
+        return error("المنتج غير موجود", 404);
+      }
 
       return json({ success: true, id: productId });
     }
@@ -1267,15 +1415,12 @@ async function api(req, env, url) {
       UPDATE products
       SET active=0,deleted_at=?
       WHERE id=?
-    `).bind(
-      now(),
-      Number(productDelete[1])
-    ).run();
+    `).bind(now(), Number(productDelete[1])).run();
 
     return json({ success: true });
   }
 
-  // الأقسام
+  /* الأقسام */
   if (path === "/api/admin/categories" && method === "GET") {
     const rows = await db.prepare(
       "SELECT * FROM categories ORDER BY sort_order,name"
@@ -1325,7 +1470,7 @@ async function api(req, env, url) {
     return json({ success: true });
   }
 
-  // الطلبات في لوحة الإدارة
+  /* الطلبات في لوحة الإدارة */
   if (path === "/api/admin/orders" && method === "GET") {
     const rows = await db.prepare(`
       SELECT * FROM orders
@@ -1368,7 +1513,11 @@ async function api(req, env, url) {
     });
   }
 
-  // تغيير حالة الطلب ومنح نقاطه مرة واحدة
+  /*
+    تغيير حالة الطلب.
+    تحديث الحالة ومنح النقاط وحفظ علامة المنح تتم في batch واحدة.
+    earned_points = -2 تعني تمت المعالجة وكان المستحق صفراً.
+  */
   if (orderMatch && method === "PATCH") {
     const orderId = Number(orderMatch[1]);
     const d = await body(req);
@@ -1395,84 +1544,120 @@ async function api(req, env, url) {
     const oldStatus = order.status;
     const newStatus = arabicStatus(status);
 
-    // لا نسمح بإعادة منح نقاط طلب مكتمل عند إعادة فتحه
-    await db.prepare(
-      "UPDATE orders SET status=? WHERE id=?"
-    ).bind(newStatus, orderId).run();
+    if (status !== "completed" || oldStatus === "مكتمل") {
+      await db.prepare(
+        "UPDATE orders SET status=? WHERE id=?"
+      ).bind(newStatus, orderId).run();
 
-    if (status === "completed" && oldStatus !== "مكتمل") {
-      const extras = await db.prepare(`
-        SELECT * FROM order_extras WHERE order_id=?
-      `).bind(orderId).first();
-
-      if (!extras) {
-        await db.prepare(`
-          INSERT OR IGNORE INTO order_extras
-          (order_id,coupon_code,discount,earned_points)
-          VALUES(?,?,?,0)
-        `).bind(
-          orderId,
-          "",
-          number(order.coupon_discount)
-        ).run();
-      }
-
-      /*
-       * علامة حجز تمنع تنفيذ منح النقاط مرتين.
-       * لا نغيّر علامة طلب تمت معالجته سابقاً.
-       */
-      const claim = await db.prepare(`
-        UPDATE order_extras
-        SET earned_points=-1
-        WHERE order_id=?
-          AND COALESCE(earned_points,0)=0
-      `).bind(orderId).run();
-
-      if (number(claim.meta?.changes) === 1) {
-        const earnRate = Math.max(
-          0,
-          number(await getSetting(db, "points_per_100", "1"))
-        );
-
-        const eligibleAmount = Math.max(
-          0,
-          number(order.subtotal) -
-          number(order.coupon_discount) -
-          number(order.points_discount)
-        );
-
-        const earned = Math.floor(
-          eligibleAmount / 100
-        ) * earnRate;
-
-        if (earned > 0) {
-          await addPoints(
-            db,
-            order.phone,
-            earned,
-            "نقاط من طلب مكتمل رقم " + orderId,
-            orderId
-          );
-        }
-
-        await db.prepare(`
-          UPDATE order_extras
-          SET earned_points=?
-          WHERE order_id=? AND earned_points=-1
-        `).bind(earned, orderId).run();
-      }
+      return json({ success: true });
     }
 
-    return json({ success: true });
+    const earnRate = Math.max(
+      0,
+      number(await getSetting(db, "points_per_100", "1"))
+    );
+
+    const eligibleAmount = Math.max(
+      0,
+      number(order.subtotal) -
+      number(order.coupon_discount) -
+      number(order.points_discount)
+    );
+
+    const earned = Math.floor(eligibleAmount / 100) * earnRate;
+    const phone = order.phone;
+
+    const statements = [
+      db.prepare(
+        "UPDATE orders SET status=? WHERE id=?"
+      ).bind(newStatus, orderId),
+
+      db.prepare(`
+        INSERT OR IGNORE INTO order_extras
+        (order_id,coupon_code,discount,earned_points)
+        VALUES(?,?,?,0)
+      `).bind(
+        orderId,
+        "",
+        number(order.coupon_discount)
+      )
+    ];
+
+    if (earned > 0) {
+      statements.push(
+        db.prepare(`
+          UPDATE customers
+          SET points=MAX(0,COALESCE(points,0)+?)
+          WHERE phone=?
+            AND EXISTS(
+              SELECT 1 FROM order_extras
+              WHERE order_id=? AND earned_points=0
+            )
+        `).bind(earned, phone, orderId),
+
+        db.prepare(`
+          INSERT OR IGNORE INTO loyalty_points(phone,points)
+          VALUES(?,0)
+        `).bind(phone),
+
+        db.prepare(`
+          UPDATE loyalty_points
+          SET points=MAX(0,COALESCE(points,0)+?)
+          WHERE phone=?
+            AND EXISTS(
+              SELECT 1 FROM order_extras
+              WHERE order_id=? AND earned_points=0
+            )
+        `).bind(earned, phone, orderId),
+
+        db.prepare(`
+          UPDATE customer_accounts
+          SET points=MAX(0,COALESCE(points,0)+?)
+          WHERE phone=?
+            AND EXISTS(
+              SELECT 1 FROM order_extras
+              WHERE order_id=? AND earned_points=0
+            )
+        `).bind(earned, phone, orderId),
+
+        db.prepare(`
+          INSERT INTO point_transactions
+          (phone,order_id,points,description)
+          SELECT ?,?,?,?
+          WHERE EXISTS(
+            SELECT 1 FROM order_extras
+            WHERE order_id=? AND earned_points=0
+          )
+        `).bind(
+          phone,
+          orderId,
+          earned,
+          "نقاط من طلب مكتمل رقم " + orderId,
+          orderId
+        )
+      );
+    }
+
+    statements.push(
+      db.prepare(`
+        UPDATE order_extras
+        SET earned_points=?
+        WHERE order_id=? AND earned_points=0
+      `).bind(earned > 0 ? earned : -2, orderId)
+    );
+
+    await db.batch(statements);
+
+    return json({
+      success: true,
+      earned_points: earned
+    });
   }
 
   if (orderMatch && method === "DELETE") {
     await db.prepare(
       "UPDATE orders SET deleted_at=? WHERE id=?"
-    ).bind(
-      now(),
-      Number(orderMatch[1])
-    ).run();
+    ).bind(now(), Number(orderMatch[1])).run();
 
     return json({ success: true });
   }
@@ -1489,7 +1674,7 @@ async function api(req, env, url) {
     return json({ success: true });
   }
 
-  // العملاء
+  /* العملاء */
   if (path === "/api/admin/customers" && method === "GET") {
     const rows = await db.prepare(`
       SELECT * FROM customers
@@ -1499,21 +1684,11 @@ async function api(req, env, url) {
     const customers = [];
 
     for (const c of rows.results || []) {
-      const spent = await db.prepare(`
-        SELECT COALESCE(SUM(total),0) AS total
-        FROM orders
-        WHERE phone=?
-          AND status='مكتمل'
-          AND (deleted_at IS NULL OR deleted_at='')
-      `).bind(c.phone).first();
+      const summary = await getCustomerSummary(db, c.phone);
 
-      const pointsRow = await db.prepare(`
-        SELECT points FROM loyalty_points WHERE phone=?
-      `).bind(c.phone).first();
-
-      c.points = number(pointsRow?.points ?? c.points);
-      c.total_spent = money(spent?.total || 0);
-      c.tier = await getTier(db, c.total_spent);
+      c.points = number(summary?.points ?? c.points);
+      c.total_spent = money(summary?.total_spent || 0);
+      c.tier = summary?.tier || "عادي";
 
       delete c.password_hash;
       customers.push(c);
@@ -1544,12 +1719,10 @@ async function api(req, env, url) {
       return error("أدخل عدد النقاط");
     }
 
-    const pointsRow = await db.prepare(`
-      SELECT points FROM loyalty_points WHERE phone=?
-    `).bind(customer.phone).first();
-
-    const currentPoints = number(
-      pointsRow?.points ?? customer.points
+    const currentPoints = await getCustomerPoints(
+      db,
+      customer.phone,
+      customer.points
     );
 
     if (points < 0 && Math.abs(points) > currentPoints) {
@@ -1566,7 +1739,7 @@ async function api(req, env, url) {
     return json({ success: true });
   }
 
-  // الكوبونات
+  /* الكوبونات */
   if (path === "/api/admin/coupons" && method === "GET") {
     const rows = await db.prepare(
       "SELECT * FROM coupons ORDER BY id DESC"
@@ -1639,7 +1812,7 @@ async function api(req, env, url) {
     return json({ success: true });
   }
 
-  // الإعلانات
+  /* الإعلانات */
   if (path === "/api/admin/banners" && method === "GET") {
     const rows = await db.prepare(
       "SELECT * FROM store_banners ORDER BY sort_order,id DESC"
@@ -1688,7 +1861,7 @@ async function api(req, env, url) {
     return json({ success: true });
   }
 
-  // إعدادات الإدارة
+  /* إعدادات الإدارة */
   if (path === "/api/admin/settings" && method === "GET") {
     return json({
       success: true,
@@ -1719,20 +1892,27 @@ async function api(req, env, url) {
       "tier_gold"
     ];
 
+    const statements = [];
+
     for (const key of allowed) {
       if (d[key] !== undefined) {
-        await setSetting(
-          db,
-          key,
-          text(d[key], 2000)
+        statements.push(
+          db.prepare(`
+            INSERT INTO settings(key,value) VALUES(?,?)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value
+          `).bind(key, text(d[key], 2000))
         );
       }
+    }
+
+    if (statements.length) {
+      await db.batch(statements);
     }
 
     return json({ success: true });
   }
 
-  // سجل النقاط
+  /* سجل النقاط */
   if (path === "/api/admin/point-logs" && method === "GET") {
     const rows = await db.prepare(`
       SELECT
@@ -1740,7 +1920,7 @@ async function api(req, env, url) {
         description AS reason,
         description,created_at
       FROM point_transactions
-      ORDER BY created_at DESC
+      ORDER BY created_at DESC,id DESC
       LIMIT 300
     `).all();
 
@@ -1781,20 +1961,17 @@ export default {
         return await env.ASSETS.fetch(request);
       }
 
-      return new Response(
-        "العاصمة ماركت",
-        {
-          headers: {
-            "Content-Type": "text/plain; charset=utf-8"
-          }
+      return new Response("العاصمة ماركت", {
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8"
         }
-      );
+      });
 
     } catch (e) {
       return json({
         success: false,
         message: "حدث خطأ في الخادم",
-        detail: String(e?.message || e)
+        error: String(e?.message || e)
       }, 500);
     }
   }
