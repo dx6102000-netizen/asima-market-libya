@@ -432,8 +432,8 @@ async function publicConfig(db, env) {
       banners
     }
   };
-  
 }
+
 async function api(req, env, url) {
   const db = env.DB;
   const path = url.pathname.replace(/\/+$/, "") || "/";
@@ -445,6 +445,44 @@ async function api(req, env, url) {
       service: "العاصمة ماركت",
       database: "connected"
     });
+  }
+
+  /* عرض الصور المخزنة في D1 */
+  const publicImageMatch = path.match(/^\/api\/images\/(\d+)$/);
+
+  if (publicImageMatch && method === "GET") {
+    const imageId = Number(publicImageMatch[1]);
+
+    try {
+      await db.prepare(`
+        CREATE TABLE IF NOT EXISTS product_images (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          mime_type TEXT NOT NULL,
+          image_data BLOB NOT NULL,
+          created_at TEXT NOT NULL
+        )
+      `).run();
+
+      const image = await db.prepare(`
+        SELECT mime_type, image_data
+        FROM product_images
+        WHERE id=?
+      `).bind(imageId).first();
+
+      if (!image) return error("الصورة غير موجودة", 404);
+
+      return new Response(image.image_data, {
+        status: 200,
+        headers: {
+          "Content-Type": image.mime_type,
+          "Cache-Control": "public, max-age=31536000, immutable",
+          "Access-Control-Allow-Origin": "*",
+          "X-Content-Type-Options": "nosniff"
+        }
+      });
+    } catch (e) {
+      return error("تعذر تحميل الصورة", 500);
+    }
   }
 
   /* تسجيل دخول الإدارة */
@@ -809,6 +847,7 @@ async function api(req, env, url) {
     });
   }
 
+  /* إنشاء الطلبات */
   /* إنشاء الطلبات */
   if (path === "/api/orders" && method === "POST") {
     const paused = await getSetting(db, "orders_paused", "false");
@@ -1256,6 +1295,110 @@ async function api(req, env, url) {
 
   if (!admin) {
     return error("غير مصرح لك بالدخول", 401);
+  }
+
+  /* رفع صور المنتجات وتخزينها في D1 */
+  if (path === "/api/admin/images" && method === "POST") {
+    const contentType = req.headers.get("Content-Type") || "";
+
+    if (!contentType.toLowerCase().includes("multipart/form-data")) {
+      return error("صيغة رفع الصورة غير صحيحة");
+    }
+
+    let form;
+
+    try {
+      form = await req.formData();
+    } catch {
+      return error("تعذر قراءة ملف الصورة");
+    }
+
+    const file = form.get("image");
+
+    if (!file || typeof file.arrayBuffer !== "function") {
+      return error("اختر صورة أولاً");
+    }
+
+    if (file.size <= 0 || file.size > 1024 * 1024) {
+      return error("حجم الصورة يجب ألا يتجاوز 1 ميجابايت");
+    }
+
+    const allowedTypes = [
+      "image/jpeg",
+      "image/png",
+      "image/webp"
+    ];
+
+    if (!allowedTypes.includes(file.type)) {
+      return error("الصيغ المسموحة: JPG وPNG وWEBP فقط");
+    }
+
+    const imageData = new Uint8Array(await file.arrayBuffer());
+
+    const isJpeg =
+      imageData[0] === 0xFF &&
+      imageData[1] === 0xD8 &&
+      imageData[2] === 0xFF;
+
+    const isPng =
+      imageData[0] === 0x89 &&
+      imageData[1] === 0x50 &&
+      imageData[2] === 0x4E &&
+      imageData[3] === 0x47;
+
+    const isWebp =
+      imageData[0] === 0x52 &&
+      imageData[1] === 0x49 &&
+      imageData[2] === 0x46 &&
+      imageData[3] === 0x46 &&
+      imageData[8] === 0x57 &&
+      imageData[9] === 0x45 &&
+      imageData[10] === 0x42 &&
+      imageData[11] === 0x50;
+
+    if (
+      (file.type === "image/jpeg" && !isJpeg) ||
+      (file.type === "image/png" && !isPng) ||
+      (file.type === "image/webp" && !isWebp)
+    ) {
+      return error("ملف الصورة غير صالح");
+    }
+
+    try {
+      await db.prepare(`
+        CREATE TABLE IF NOT EXISTS product_images (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          mime_type TEXT NOT NULL,
+          image_data BLOB NOT NULL,
+          created_at TEXT NOT NULL
+        )
+      `).run();
+
+      const result = await db.prepare(`
+        INSERT INTO product_images
+          (mime_type, image_data, created_at)
+        VALUES (?, ?, ?)
+      `).bind(
+        file.type,
+        imageData,
+        now()
+      ).run();
+
+      const imageId = result.meta.last_row_id;
+
+      return json({
+        success: true,
+        image_url: "/api/images/" + imageId,
+        id: imageId,
+        message: "تم رفع الصورة بنجاح"
+      }, 201);
+
+    } catch (e) {
+      return error(
+        "تعذر حفظ الصورة: " + text(e.message, 200),
+        500
+      );
+    }
   }
 
   /* لوحة الإحصائيات */
