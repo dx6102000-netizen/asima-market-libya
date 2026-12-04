@@ -1060,547 +1060,6 @@ async function api(req, env, url) {
             money(subtotal - finalDiscount + delivery)
     );
 
-    const pointsEarned = customer
-      ? Math.floor(subtotal / 100)
-      : 0;
-
-    const orderNotes = text(d.notes, 1000);
-    const area = text(d.area, 100);
-    const landmark = text(d.landmark, 200);
-    const paymentMethod = text(d.payment_method || "cash", 30);
-
-    const result = await db.prepare(`
-      INSERT INTO orders
-      (
-        name,phone,area,address,landmark,
-        fulfillment,payment_method,notes,
-        items_json,subtotal,discount,delivery_fee,total,
-        coupon_code,points_used,points_discount,
-        points_earned,status,created_at
-      )
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-    `).bind(
-      customerName,
-      phone,
-      area,
-      address,
-      landmark,
-      fulfillment,
-      paymentMethod,
-      orderNotes,
-      JSON.stringify(normalized),
-      subtotal,
-      finalDiscount,
-      delivery,
-      total,
-      couponCode,
-      pointsUsed,
-      pointsDiscount,
-      pointsEarned,
-      "جديد",
-      now()
-    ).run();
-
-    const orderId = result.meta?.last_row_id;
-
-    if (!orderId) {
-      return error("تعذر حفظ الطلب", 500);
-    }
-
-    const statements = [];
-
-    for (const item of normalized) {
-      statements.push(db.prepare(`
-        UPDATE products
-        SET stock=MAX(0,stock-?)
-        WHERE id=?
-      `).bind(item.quantity, item.product_id));
-    }
-
-    if (couponCode) {
-      statements.push(db.prepare(`
-        UPDATE coupons
-        SET used_count=COALESCE(used_count,0)+1
-        WHERE code=?
-      `).bind(couponCode));
-    }
-
-    if (customer && pointsUsed > 0) {
-      statements.push(db.prepare(`
-        UPDATE customers
-        SET points=MAX(0,COALESCE(points,0)-?)
-        WHERE phone=?
-      `).bind(pointsUsed, phone));
-
-      statements.push(db.prepare(`
-        UPDATE loyalty_points
-        SET points=MAX(0,COALESCE(points,0)-?)
-        WHERE phone=?
-      `).bind(pointsUsed, phone));
-
-      statements.push(db.prepare(`
-        UPDATE customer_accounts
-        SET points=MAX(0,COALESCE(points,0)-?)
-        WHERE phone=?
-      `).bind(pointsUsed, phone));
-
-      statements.push(db.prepare(`
-        INSERT INTO point_transactions
-        (phone,order_id,points,description)
-        VALUES(?,?,?,?)
-      `).bind(
-        phone,
-        orderId,
-        -pointsUsed,
-        "استبدال نقاط في الطلب رقم " + orderId
-      ));
-    }
-
-    if (customer && pointsEarned > 0) {
-      statements.push(db.prepare(`
-        UPDATE customers
-        SET points=COALESCE(points,0)+?
-        WHERE phone=?
-      `).bind(pointsEarned, phone));
-
-      statements.push(db.prepare(`
-        INSERT INTO loyalty_points(phone,points)
-        VALUES(?,?)
-        ON CONFLICT(phone) DO UPDATE SET
-          points=COALESCE(loyalty_points.points,0)+?
-      `).bind(phone, pointsEarned, pointsEarned));
-
-      statements.push(db.prepare(`
-        UPDATE customer_accounts
-        SET points=COALESCE(points,0)+?
-        WHERE phone=?
-      `).bind(pointsEarned, phone));
-
-      statements.push(db.prepare(`
-        INSERT INTO point_transactions
-        (phone,order_id,points,description)
-        VALUES(?,?,?,?)
-      `).bind(
-        phone,
-        orderId,
-        pointsEarned,
-        "نقاط مكتسبة من الطلب رقم " + orderId
-      ));
-    }
-
-    if (statements.length) {
-      await db.batch(statements);
-    }
-
-    const order = await db.prepare(
-      "SELECT * FROM orders WHERE id=?"
-    ).bind(orderId).first();
-
-    return json({
-      success: true,
-      message: "تم إرسال الطلب بنجاح",
-      order: {
-        ...order,
-        order_number: orderId,
-        items: normalized
-      }
-    }, 201);
-  }
-
-  /* مسارات الإدارة */
-  const admin = await adminOnly(req, env);
-
-  if (path.startsWith("/api/admin/") && !admin) {
-    return error("غير مصرح لك بالدخول", 401);
-  }
-
-  /* رفع الصور للإدارة */
-  if (
-    ["/api/admin/images", "/api/admin/upload-image"].includes(path) &&
-    method === "POST"
-  ) {
-    try {
-      const form = await req.formData();
-      const file = form.get("image");
-
-      if (!file || typeof file.arrayBuffer !== "function") {
-        return error("اختر صورة أولاً");
-      }
-
-      if (!file.type || !file.type.startsWith("image/")) {
-        return error("الملف يجب أن يكون صورة");
-      }
-
-      if (file.size > 5 * 1024 * 1024) {
-        return error("حجم الصورة يجب ألا يتجاوز 5 ميجابايت");
-      }
-
-      const allowed = [
-        "image/jpeg",
-        "image/png",
-        "image/webp",
-        "image/gif"
-      ];
-
-      if (!allowed.includes(file.type)) {
-        return error("صيغة الصورة غير مدعومة");
-      }
-
-      await db.prepare(`
-        CREATE TABLE IF NOT EXISTS product_images (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          mime_type TEXT NOT NULL,
-          image_data BLOB NOT NULL,
-          created_at TEXT NOT NULL
-        )
-      `).run();
-
-      const bytes = new Uint8Array(await file.arrayBuffer());
-
-      const inserted = await db.prepare(`
-        INSERT INTO product_images(mime_type,image_data,created_at)
-        VALUES(?,?,?)
-      `).bind(file.type, bytes, now()).run();
-
-      const imageId = inserted.meta?.last_row_id;
-
-      if (!imageId) {
-        return error("تعذر حفظ الصورة", 500);
-      }
-
-      const imageUrl = "/api/images/" + imageId;
-
-      return json({
-        success: true,
-        id: imageId,
-        image_url: imageUrl,
-        url: imageUrl
-      }, 201);
-
-    } catch (e) {
-      return error("حدث خطأ أثناء رفع الصورة", 500);
-    }
-  }
-
-  /* المنتجات في لوحة الإدارة */
-  if (path === "/api/admin/products" && method === "GET") {
-    const rows = await db.prepare(`
-      SELECT * FROM products
-      WHERE deleted_at IS NULL OR deleted_at=''
-      ORDER BY created_at DESC
-    `).all();
-
-    return json({
-      success: true,
-      products: rows.results || []
-    });
-  }
-
-  /* إضافة منتج */
-  if (path === "/api/admin/products" && method === "POST") {
-    const d = await body(req);
-
-    const name = text(d.name, 200);
-    const price = money(d.price);
-    const stock = integer(d.stock);
-
-    if (!name || price <= 0) {
-      return error("أدخل اسم المنتج وسعر صحيح");
-    }
-
-    const result = await db.prepare(`
-      INSERT INTO products
-      (
-        name,description,category,price,old_price,
-        purchase_price,image_url,stock,
-        is_offer,is_best_seller,active,created_at
-      )
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
-    `).bind(
-      name,
-      text(d.description, 1000),
-      text(d.category, 100),
-      price,
-      money(d.old_price),
-      money(d.purchase_price),
-      text(d.image_url, 1000),
-      stock,
-      d.is_offer ? 1 : 0,
-      d.is_best_seller ? 1 : 0,
-      d.active === false ? 0 : 1,
-      now()
-    ).run();
-
-    return json({
-      success: true,
-      id: result.meta?.last_row_id
-    }, 201);
-  }
-
-  /* تعديل منتج */
-  const productMatch = path.match(/^\/api\/admin\/products\/(\d+)$/);
-
-  if (productMatch && method === "PUT") {
-    const id = Number(productMatch[1]);
-    const d = await body(req);
-
-    const existing = await db.prepare(
-      "SELECT * FROM products WHERE id=?"
-    ).bind(id).first();
-
-    if (!existing) return error("المنتج غير موجود", 404);
-
-    await db.prepare(`
-      UPDATE products SET
-        name=?,description=?,category=?,price=?,old_price=?,
-        purchase_price=?,image_url=?,stock=?,
-        is_offer=?,is_best_seller=?,active=?
-      WHERE id=?
-    `).bind(
-      text(d.name ?? existing.name, 200),
-      text(d.description ?? existing.description, 1000),
-      text(d.category ?? existing.category, 100),
-      money(d.price ?? existing.price),
-      money(d.old_price ?? existing.old_price),
-      money(d.purchase_price ?? existing.purchase_price),
-      text(d.image_url ?? existing.image_url, 1000),
-      integer(d.stock ?? existing.stock),
-      d.is_offer === undefined ? existing.is_offer : (d.is_offer ? 1 : 0),
-      d.is_best_seller === undefined ? existing.is_best_seller : (d.is_best_seller ? 1 : 0),
-      d.active === undefined ? existing.active : (d.active ? 1 : 0),
-      id
-    ).run();
-
-    return json({ success: true });
-  }
-
-  /* حذف منتج */
-  if (productMatch && method === "DELETE") {
-    const id = Number(productMatch[1]);
-
-    await db.prepare(`
-      UPDATE products
-      SET deleted_at=?
-      WHERE id=?
-    `).bind(now(), id).run();
-
-    return json({ success: true });
-  }
-
-  /* الأقسام في لوحة الإدارة */
-  if (path === "/api/admin/categories" && method === "GET") {
-    const rows = await db.prepare(`
-      SELECT * FROM categories
-      ORDER BY sort_order,name
-    `).all();
-
-    return json({
-      success: true,
-      categories: rows.results || []
-    });
-  }
-
-  /* إضافة قسم */
-  if (path === "/api/admin/categories" && method === "POST") {
-    const d = await body(req);
-    const name = text(d.name, 100);
-
-    if (!name) return error("أدخل اسم القسم");
-
-    const result = await db.prepare(`
-      INSERT INTO categories(name,sort_order,active)
-      VALUES(?,?,?)
-    `).bind(
-      name,
-      integer(d.sort_order),
-      d.active === false ? 0 : 1
-    ).run();
-
-    return json({
-      success: true,
-      id: result.meta?.last_row_id
-    }, 201);
-  }
-
-  /* تعديل قسم */
-  const categoryMatch = path.match(/^\/api\/admin\/categories\/(\d+)$/);
-
-  if (categoryMatch && method === "PUT") {
-    const id = Number(categoryMatch[1]);
-    const d = await body(req);
-
-    await db.prepare(`
-      UPDATE categories
-      SET name=?,sort_order=?,active=?
-      WHERE id=?
-    `).bind(
-      text(d.name, 100),
-      integer(d.sort_order),
-      d.active === false ? 0 : 1,
-      id
-    ).run();
-
-    return json({ success: true });
-  }
-
-  /* حذف قسم */
-  if (categoryMatch && method === "DELETE") {
-    const id = Number(categoryMatch[1]);
-
-    await db.prepare(
-      "DELETE FROM categories WHERE id=?"
-    ).bind(id).run();
-
-    return json({ success: true });
-  }
-
-  /* الطلبات في لوحة الإدارة */
-  if (path === "/api/admin/orders" && method === "GET") {
-    const rows = await db.prepare(`
-      SELECT * FROM orders
-      WHERE deleted_at IS NULL OR deleted_at=''
-      ORDER BY created_at DESC
-      LIMIT 500
-    `).all();
-
-    const orders = (rows.results || []).map(order => ({
-      ...order,
-      order_number: order.id,
-      items: parseItems(order.items_json)
-    }));
-
-    return json({ success: true, orders });
-  }
-
-  /* تعديل حالة الطلب */
-  const orderMatch = path.match(/^\/api\/admin\/orders\/(\d+)$/);
-
-  if (orderMatch && method === "PATCH") {
-    const id = Number(orderMatch[1]);
-    const d = await body(req);
-
-    const status = orderStatus(d.status);
-
-    await db.prepare(`
-      UPDATE orders
-      SET status=?
-      WHERE id=?
-    `).bind(arabicStatus(status), id).run();
-
-    return json({ success: true });
-  }
-
-  /* حذف طلب */
-  if (orderMatch && method === "DELETE") {
-    const id = Number(orderMatch[1]);
-
-    await db.prepare(`
-      UPDATE orders
-      SET deleted_at=?
-      WHERE id=?
-    `).bind(now(), id).run();
-
-    return json({ success: true });
-  }
-
-  /* الزبائن في لوحة الإدارة */
-  if (path === "/api/admin/customers" && method === "GET") {
-    const rows = await db.prepare(`
-      SELECT c.*,
-        COALESCE(lp.points,c.points,0) AS points
-      FROM customers c
-      LEFT JOIN loyalty_points lp ON lp.phone=c.phone
-      ORDER BY c.created_at DESC
-      LIMIT 1000
-    `).all();
-
-    const customers = [];
-
-    for (const customer of rows.results || []) {
-      const summary = await getCustomerSummary(db, customer.phone);
-
-      if (summary) {
-        delete summary.password_hash;
-        customers.push(summary);
-      }
-    }
-
-    return json({ success: true, customers });
-  }
-
-  /* منح أو خصم نقاط للزبون */
-  const customerPointsMatch = path.match(
-    /^\/api\/admin\/customers\/([^/]+)\/points$/
-  );
-
-  if (customerPointsMatch && method === "POST") {
-    const phone = decodeURIComponent(customerPointsMatch[1]);
-    const d = await body(req);
-    const points = Math.trunc(number(d.points));
-
-    if (!points) return error("أدخل عدد نقاط صحيح");
-
-    const customer = await findCustomer(db, phone);
-    if (!customer) return error("الزبون غير موجود", 404);
-
-    await addPoints(
-      db,
-      phone,
-      points,
-      text(d.description || "تعديل نقاط يدوي", 200)
-    );
-
-    return json({ success: true });
-  }
-
-  /* كوبونات الإدارة */
-  if (path === "/api/admin/coupons" && method === "GET") {
-    const rows = await db.prepare(`
-      SELECT * FROM coupons
-      ORDER BY created_at DESC
-    `).all();
-
-    return json({
-      success: true,
-      coupons: rows.results || []
-    });
-  }
-
-  /* إضافة كوبون */
-  if (path === "/api/admin/coupons" && method === "POST") {
-    const d = await body(req);
-    const code = text(d.code, 50).toUpperCase();
-
-    if (!code) return error("أدخل رمز الكوبون");
-
-    const result = await db.prepare(`
-      INSERT INTO coupons
-      (
-        code,discount_type,discount_value,max_discount,
-        min_subtotal,usage_limit,used_count,expires_at,active,created_at
-      )
-      VALUES(?,?,?,?,?,?,?,?,?,?)
-    `).bind(
-      code,
-      d.discount_type === "percent" ? "percent" : "fixed",
-      money(d.discount_value),
-      money(d.max_discount),
-      money(d.min_subtotal),
-      integer(d.usage_limit),
-      0,
-      text(d.expires_at, 50),
-      d.active === false ? 0 : 1,
-      now()
-    ).run();
-
-    return json({
-      success: true,
-      id: result.meta?.last_row_id
-    }, 201);
-  }
-        money(subtotal - finalDiscount + delivery)
-    );
-
     const created = now();
 
     const productCost = money(normalized.reduce(
@@ -2128,3 +1587,520 @@ async function api(req, env, url) {
       }, 201);
 
     } catch {
+            return error("اسم القسم موجود مسبقاً");
+    }
+  }
+
+  const categoryDelete = path.match(
+    /^\/api\/admin\/categories\/(\d+)$/
+  );
+
+  if (categoryDelete && method === "DELETE") {
+    await db.prepare(
+      "UPDATE categories SET active=0 WHERE id=?"
+    ).bind(Number(categoryDelete[1])).run();
+
+    return json({ success: true });
+  }
+
+  /* الطلبات في لوحة الإدارة */
+  if (path === "/api/admin/orders" && method === "GET") {
+    const rows = await db.prepare(`
+      SELECT * FROM orders
+      WHERE deleted_at IS NULL OR deleted_at=''
+      ORDER BY created_at DESC
+      LIMIT 500
+    `).all();
+
+    const orders = (rows.results || []).map(order => ({
+      ...order,
+      order_number: order.id,
+      status: orderStatus(order.status),
+      items: parseItems(order.items_json)
+    }));
+
+    return json({ success: true, orders });
+  }
+
+  const orderMatch = path.match(
+    /^\/api\/admin\/orders\/(\d+)$/
+  );
+
+  if (orderMatch && method === "GET") {
+    const orderId = Number(orderMatch[1]);
+
+    const order = await db.prepare(
+      "SELECT * FROM orders WHERE id=?"
+    ).bind(orderId).first();
+
+    if (!order) return error("الطلب غير موجود", 404);
+
+    return json({
+      success: true,
+      order: {
+        ...order,
+        order_number: order.id,
+        status: orderStatus(order.status)
+      },
+      items: parseItems(order.items_json)
+    });
+  }
+
+  if (orderMatch && method === "PATCH") {
+    const orderId = Number(orderMatch[1]);
+    const d = await body(req);
+    const status = text(d.status, 30);
+
+    if (![
+      "pending",
+      "processing",
+      "delivery",
+      "completed",
+      "cancelled"
+    ].includes(status)) {
+      return error("حالة الطلب غير صحيحة");
+    }
+
+    const order = await db.prepare(
+      "SELECT * FROM orders WHERE id=?"
+    ).bind(orderId).first();
+
+    if (!order) {
+      return error("الطلب غير موجود", 404);
+    }
+
+    const oldStatus = order.status;
+    const newStatus = arabicStatus(status);
+
+    if (status !== "completed" || oldStatus === "مكتمل") {
+      await db.prepare(
+        "UPDATE orders SET status=? WHERE id=?"
+      ).bind(newStatus, orderId).run();
+
+      return json({ success: true });
+    }
+
+    const earnRate = Math.max(
+      0,
+      number(await getSetting(db, "points_per_100", "1"))
+    );
+
+    const eligibleAmount = Math.max(
+      0,
+      number(order.subtotal) -
+      number(order.coupon_discount) -
+      number(order.points_discount)
+    );
+
+    const earned = Math.floor(eligibleAmount / 100) * earnRate;
+    const phone = order.phone;
+
+    const statements = [
+      db.prepare(
+        "UPDATE orders SET status=? WHERE id=?"
+      ).bind(newStatus, orderId),
+
+      db.prepare(`
+        INSERT OR IGNORE INTO order_extras
+        (order_id,coupon_code,discount,earned_points)
+        VALUES(?,?,?,0)
+      `).bind(
+        orderId,
+        "",
+        number(order.coupon_discount)
+      )
+    ];
+
+    if (earned > 0) {
+      statements.push(
+        db.prepare(`
+          UPDATE customers
+          SET points=MAX(0,COALESCE(points,0)+?)
+          WHERE phone=?
+            AND EXISTS(
+              SELECT 1 FROM order_extras
+              WHERE order_id=? AND earned_points=0
+            )
+        `).bind(earned, phone, orderId),
+
+        db.prepare(`
+          INSERT OR IGNORE INTO loyalty_points(phone,points)
+          VALUES(?,0)
+        `).bind(phone),
+
+        db.prepare(`
+          UPDATE loyalty_points
+          SET points=MAX(0,COALESCE(points,0)+?)
+          WHERE phone=?
+            AND EXISTS(
+              SELECT 1 FROM order_extras
+              WHERE order_id=? AND earned_points=0
+            )
+        `).bind(earned, phone, orderId),
+
+        db.prepare(`
+          UPDATE customer_accounts
+          SET points=MAX(0,COALESCE(points,0)+?)
+          WHERE phone=?
+            AND EXISTS(
+              SELECT 1 FROM order_extras
+              WHERE order_id=? AND earned_points=0
+            )
+        `).bind(earned, phone, orderId),
+
+        db.prepare(`
+          INSERT INTO point_transactions
+          (phone,order_id,points,description)
+          SELECT ?,?,?,?
+          WHERE EXISTS(
+            SELECT 1 FROM order_extras
+            WHERE order_id=? AND earned_points=0
+          )
+        `).bind(
+          phone,
+          orderId,
+          earned,
+          "نقاط من طلب مكتمل رقم " + orderId,
+          orderId
+        )
+      );
+    }
+
+    statements.push(
+      db.prepare(`
+        UPDATE order_extras
+        SET earned_points=?
+        WHERE order_id=? AND earned_points=0
+      `).bind(earned > 0 ? earned : -2, orderId)
+    );
+
+    await db.batch(statements);
+
+    return json({
+      success: true,
+      earned_points: earned
+    });
+  }
+
+  if (orderMatch && method === "DELETE") {
+    await db.prepare(
+      "UPDATE orders SET deleted_at=? WHERE id=?"
+    ).bind(now(), Number(orderMatch[1])).run();
+
+    return json({ success: true });
+  }
+
+  const restoreMatch = path.match(
+    /^\/api\/admin\/orders\/(\d+)\/restore$/
+  );
+
+  if (restoreMatch && method === "POST") {
+    await db.prepare(
+      "UPDATE orders SET deleted_at=NULL WHERE id=?"
+    ).bind(Number(restoreMatch[1])).run();
+
+    return json({ success: true });
+  }
+
+  /* العملاء */
+  if (path === "/api/admin/customers" && method === "GET") {
+    const rows = await db.prepare(`
+      SELECT * FROM customers
+      ORDER BY created_at DESC
+    `).all();
+
+    const customers = [];
+
+    for (const c of rows.results || []) {
+      const summary = await getCustomerSummary(db, c.phone);
+
+      c.points = number(summary?.points ?? c.points);
+      c.total_spent = money(summary?.total_spent || 0);
+      c.tier = summary?.tier || "عادي";
+
+      delete c.password_hash;
+      customers.push(c);
+    }
+
+    return json({ success: true, customers });
+  }
+
+  const pointsMatch = path.match(
+    /^\/api\/admin\/customers\/(\d+)\/points$/
+  );
+
+  if (pointsMatch && method === "POST") {
+    const d = await body(req);
+    const customerId = Number(pointsMatch[1]);
+
+    const customer = await db.prepare(
+      "SELECT * FROM customers WHERE id=?"
+    ).bind(customerId).first();
+
+    if (!customer) {
+      return error("الزبون غير موجود", 404);
+    }
+
+    const points = Math.trunc(number(d.points));
+
+    if (!points) {
+      return error("أدخل عدد النقاط");
+    }
+
+    const currentPoints = await getCustomerPoints(
+      db,
+      customer.phone,
+      customer.points
+    );
+
+    if (points < 0 && Math.abs(points) > currentPoints) {
+      return error("رصيد النقاط غير كافٍ");
+    }
+
+    await addPoints(
+      db,
+      customer.phone,
+      points,
+      text(d.reason || "تعديل يدوي من الإدارة", 200)
+    );
+
+    return json({ success: true });
+  }
+
+  /* الكوبونات */
+  if (path === "/api/admin/coupons" && method === "GET") {
+    const rows = await db.prepare(
+      "SELECT * FROM coupons ORDER BY id DESC"
+    ).all();
+
+    const coupons = (rows.results || []).map(c => ({
+      ...c,
+      type: c.discount_type,
+      value: c.discount_value,
+      min_order: c.min_subtotal,
+      max_uses: c.usage_limit
+    }));
+
+    return json({ success: true, coupons });
+  }
+
+  if (path === "/api/admin/coupons" && method === "POST") {
+    const d = await body(req);
+
+    const code = text(d.code, 50).toUpperCase();
+    const type = text(d.type || d.discount_type, 20);
+    const value = money(d.value ?? d.discount_value);
+
+    if (
+      !code ||
+      value <= 0 ||
+      !["fixed", "percent"].includes(type)
+    ) {
+      return error("بيانات الكوبون غير صحيحة");
+    }
+
+    try {
+      const result = await db.prepare(`
+        INSERT INTO coupons
+        (
+          code,discount_type,discount_value,min_subtotal,
+          max_discount,usage_limit,used_count,active,expires_at
+        )
+        VALUES(?,?,?,?,?,?,0,?,?)
+      `).bind(
+        code,
+        type,
+        value,
+        money(d.min_order ?? d.min_subtotal),
+        money(d.max_discount),
+        integer(d.max_uses ?? d.usage_limit),
+        d.active === false ? 0 : 1,
+        text(d.expires_at, 40) || null
+      ).run();
+
+      return json({
+        success: true,
+        id: result.meta.last_row_id
+      }, 201);
+
+    } catch {
+      return error("رمز الكوبون موجود مسبقاً");
+    }
+  }
+
+  const couponDelete = path.match(
+    /^\/api\/admin\/coupons\/(\d+)$/
+  );
+
+  if (couponDelete && method === "DELETE") {
+    await db.prepare(
+      "UPDATE coupons SET active=0 WHERE id=?"
+    ).bind(Number(couponDelete[1])).run();
+
+    return json({ success: true });
+  }
+
+  /* الإعلانات */
+  if (path === "/api/admin/banners" && method === "GET") {
+    const rows = await db.prepare(
+      "SELECT * FROM store_banners ORDER BY sort_order,id DESC"
+    ).all();
+
+    return json({
+      success: true,
+      banners: rows.results || []
+    });
+  }
+
+  if (path === "/api/admin/banners" && method === "POST") {
+    const d = await body(req);
+    const image = text(d.image_url, 2000);
+
+    if (!image) {
+      return error("رابط صورة الإعلان مطلوب");
+    }
+
+    const result = await db.prepare(`
+      INSERT INTO store_banners
+      (image_url,image_key,active,sort_order)
+      VALUES(?,?,?,?)
+    `).bind(
+      image,
+      text(d.image_key || image, 2000),
+      d.active === false ? 0 : 1,
+      Math.floor(number(d.sort_order))
+    ).run();
+
+    return json({
+      success: true,
+      id: result.meta.last_row_id
+    }, 201);
+  }
+
+  const bannerDelete = path.match(
+    /^\/api\/admin\/banners\/(\d+)$/
+  );
+
+  if (bannerDelete && method === "DELETE") {
+    await db.prepare(
+      "DELETE FROM store_banners WHERE id=?"
+    ).bind(Number(bannerDelete[1])).run();
+
+    return json({ success: true });
+  }
+
+  /* إعدادات الإدارة */
+  if (path === "/api/admin/settings" && method === "GET") {
+    return json({
+      success: true,
+      settings: await getSettings(db)
+    });
+  }
+
+  if (path === "/api/admin/settings" && method === "POST") {
+    const d = await body(req);
+
+    const allowed = [
+      "store_name",
+      "delivery_fee",
+      "free_delivery_enabled",
+      "free_delivery_minimum",
+      "free_delivery_until",
+      "orders_paused",
+      "welcome_message",
+      "announcement_text",
+      "announcement_image",
+      "announcement_enabled",
+      "store_logo",
+      "store_cover",
+      "actual_delivery_cost",
+      "points_per_100",
+      "points_redeem_rate",
+      "tier_bronze",
+      "tier_silver",
+      "tier_gold"
+    ];
+
+    const statements = [];
+
+    for (const key of allowed) {
+      if (d[key] !== undefined) {
+        statements.push(
+          db.prepare(`
+            INSERT INTO settings(key,value) VALUES(?,?)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value
+          `).bind(key, text(d[key], 2000))
+        );
+      }
+    }
+
+    if (statements.length) {
+      await db.batch(statements);
+    }
+
+    return json({ success: true });
+  }
+
+  /* سجل النقاط */
+  if (path === "/api/admin/point-logs" && method === "GET") {
+    const rows = await db.prepare(`
+      SELECT
+        id,phone,order_id,points,
+        description AS reason,
+        description,created_at
+      FROM point_transactions
+      ORDER BY created_at DESC,id DESC
+      LIMIT 300
+    `).all();
+
+    return json({
+      success: true,
+      logs: rows.results || []
+    });
+  }
+
+  return error("المسار غير موجود", 404);
+}
+
+export default {
+  async fetch(request, env) {
+    if (request.method === "OPTIONS") {
+      return new Response(null, {
+        status: 204,
+        headers: CORS
+      });
+    }
+
+    try {
+      const url = new URL(request.url);
+
+      if (url.pathname.startsWith("/api/")) {
+        if (!env.DB) {
+          return error("قاعدة D1 غير مربوطة باسم DB", 500);
+        }
+
+        if (!env.JWT_SECRET) {
+          return error("JWT_SECRET غير مضبوط", 500);
+        }
+
+        return await api(request, env, url);
+      }
+
+      if (env.ASSETS) {
+        return await env.ASSETS.fetch(request);
+      }
+
+      return new Response("العاصمة ماركت", {
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8"
+        }
+      });
+    } catch (e) {
+      return json({
+        success: false,
+        message: "حدث خطأ في الخادم",
+        error: String(e?.message || e)
+      }, 500);
+    }
+  }
+};
