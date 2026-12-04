@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
@@ -44,7 +43,11 @@ th{background:#f5f7f4}
 label{font-size:13px;color:#555;display:block;margin-top:8px}
 textarea{min-height:75px;resize:vertical}
 #message{position:fixed;bottom:15px;left:15px;right:15px;max-width:500px;margin:auto;background:#222;color:white;padding:13px;border-radius:10px;display:none;z-index:20;text-align:center}
-.preview{max-width:100px;max-height:65px;object-fit:cover;border-radius:7px}
+.preview{max-width:110px;max-height:80px;object-fit:cover;border-radius:7px}
+.upload-box{border:1px dashed #b8c5bb;border-radius:10px;padding:12px;margin:8px 0;background:#fafcf9}
+.upload-box input{width:100%;margin:8px 0}
+.upload-preview{display:block;max-width:180px;max-height:140px;object-fit:contain;border-radius:9px;margin-top:10px}
+.upload-status{font-size:13px;color:#555;margin-top:7px}
 @media(min-width:700px){.wrap{padding:22px}.login{margin-top:100px}}
 </style>
 </head>
@@ -107,7 +110,15 @@ textarea{min-height:75px;resize:vertical}
     <select id="pCategory" class="field"><option value="">بدون قسم</option></select>
     <input id="pStock" class="field" type="number" min="0" placeholder="الكمية بالمخزون">
    </div>
-   <input id="pImage" class="field" placeholder="رابط صورة المنتج المباشر">
+
+   <label>صورة المنتج</label>
+   <div class="upload-box">
+    <input id="pImageFile" type="file" accept="image/jpeg,image/png,image/webp">
+    <button type="button" class="btn small" onclick="uploadImage('product')">رفع صورة المنتج</button>
+    <div id="pUploadStatus" class="upload-status">اختر صورة من هاتفك ثم اضغط رفع الصورة.</div>
+    <img id="pImagePreview" class="upload-preview hidden" alt="معاينة صورة المنتج">
+   </div>
+   <input id="pImage" class="field" placeholder="رابط صورة المنتج (يُملأ تلقائياً بعد الرفع)">
    <textarea id="pDescription" class="field" placeholder="وصف المنتج"></textarea>
    <div class="row">
     <label><input id="pActive" type="checkbox" checked> المنتج نشط</label>
@@ -174,11 +185,18 @@ textarea{min-height:75px;resize:vertical}
   <h2>إعلانات المتجر</h2>
   <div class="panel">
    <h3>إضافة إعلان بصورة</h3>
-   <input id="bImage" class="field" placeholder="رابط صورة الإعلان المباشر">
+   <label>اختيار صورة الإعلان</label>
+   <div class="upload-box">
+    <input id="bImageFile" type="file" accept="image/jpeg,image/png,image/webp">
+    <button type="button" class="btn small" onclick="uploadImage('banner')">رفع صورة الإعلان</button>
+    <div id="bUploadStatus" class="upload-status">اختر صورة ثم اضغط رفع الصورة.</div>
+    <img id="bImagePreview" class="upload-preview hidden" alt="معاينة صورة الإعلان">
+   </div>
+   <input id="bImage" class="field" placeholder="رابط صورة الإعلان (يُملأ تلقائياً بعد الرفع)">
    <input id="bSort" class="field" type="number" value="0" placeholder="ترتيب العرض">
    <label><input id="bActive" type="checkbox" checked> الإعلان نشط</label>
    <button class="btn" onclick="saveBanner()">إضافة الإعلان</button>
-   <div class="notice">الإعلان هنا عبارة عن صورة فقط، حسب الحقول الموجودة في قاعدة البيانات.</div>
+   <div class="notice">يمكنك رفع صورة من الهاتف مباشرة. يتم ضغطها تلقائياً قبل إرسالها.</div>
   </div>
   <div class="panel"><h3>الإعلانات الحالية</h3><div class="tablewrap"><table><thead><tr><th>الصورة</th><th>الترتيب</th><th>الحالة</th><th>الإجراء</th></tr></thead><tbody id="bannersTable"></tbody></table></div></div>
  </section>
@@ -259,22 +277,180 @@ function dateToISO(value){
  return Number.isNaN(date.getTime())?value:date.toISOString();
 }
 
+/* الاتصال بالخادم: يدعم JSON وFormData */
 async function api(path,method="GET",data){
- const headers={"Content-Type":"application/json"};
+ const headers={};
  if(token)headers.Authorization="Bearer "+token;
+
+ let requestBody;
+
+ if(data instanceof FormData){
+  requestBody=data;
+ }else if(data!==undefined){
+  headers["Content-Type"]="application/json";
+  requestBody=JSON.stringify(data);
+ }
 
  const response=await fetch(API+path,{
   method,
   headers,
-  body:data===undefined?undefined:JSON.stringify(data)
+  body:requestBody
  });
 
- const result=await response.json().catch(()=>({}));
+ const contentType=response.headers.get("content-type")||"";
+ let result;
+
+ if(contentType.includes("application/json")){
+  result=await response.json().catch(()=>({}));
+ }else{
+  const message=await response.text().catch(()=>"");
+  result={message:message||"استجابة غير مفهومة من الخادم"};
+ }
+
  if(!response.ok||result.success===false){
   if(response.status===401&&token)logout();
   throw new Error(result.error||result.message||"تعذر تنفيذ العملية");
  }
+
  return result;
+}
+
+/* ضغط الصورة قبل رفعها */
+async function compressImage(file){
+ if(!file||!file.type.startsWith("image/")){
+  throw new Error("الملف المختار ليس صورة");
+ }
+
+ const maxInput=15*1024*1024;
+ if(file.size>maxInput){
+  throw new Error("حجم الصورة الأصلية كبير جداً. اختر صورة أقل من 15 ميجابايت");
+ }
+
+ let bitmap;
+
+ try{
+  bitmap=await createImageBitmap(file);
+ }catch{
+  bitmap=null;
+ }
+
+ let source,width,height;
+
+ if(bitmap){
+  source=bitmap;
+  width=bitmap.width;
+  height=bitmap.height;
+ }else{
+  source=await new Promise((resolve,reject)=>{
+   const image=new Image();
+   const objectUrl=URL.createObjectURL(file);
+   image.onload=()=>{
+    URL.revokeObjectURL(objectUrl);
+    resolve(image);
+   };
+   image.onerror=()=>{
+    URL.revokeObjectURL(objectUrl);
+    reject(new Error("تعذر قراءة الصورة"));
+   };
+   image.src=objectUrl;
+  });
+  width=source.naturalWidth;
+  height=source.naturalHeight;
+ }
+
+ if(!width||!height){
+  if(bitmap)bitmap.close();
+  throw new Error("أبعاد الصورة غير صالحة");
+ }
+
+ const maxSide=1400;
+ const scale=Math.min(1,maxSide/Math.max(width,height));
+ const canvas=document.createElement("canvas");
+
+ canvas.width=Math.max(1,Math.round(width*scale));
+ canvas.height=Math.max(1,Math.round(height*scale));
+
+ const context=canvas.getContext("2d");
+ if(!context){
+  if(bitmap)bitmap.close();
+  throw new Error("تعذر تجهيز الصورة");
+ }
+
+ context.fillStyle="#ffffff";
+ context.fillRect(0,0,canvas.width,canvas.height);
+ context.drawImage(source,0,0,canvas.width,canvas.height);
+
+ if(bitmap)bitmap.close();
+
+ const toBlob=(quality)=>new Promise((resolve,reject)=>{
+  canvas.toBlob(blob=>{
+   if(blob)resolve(blob);
+   else reject(new Error("تعذر ضغط الصورة"));
+  },"image/jpeg",quality);
+ });
+
+ let blob=await toBlob(0.82);
+
+ for(const quality of [0.72,0.62,0.52,0.42]){
+  if(blob.size<=950*1024)break;
+  blob=await toBlob(quality);
+ }
+
+ if(blob.size>1024*1024){
+  throw new Error("تعذر ضغط الصورة إلى أقل من 1 ميجابايت. اختر صورة أصغر");
+ }
+
+ return new File(
+  [blob],
+  "image-" + Date.now() + ".jpg",
+  {type:"image/jpeg"}
+ );
+}
+
+/* رفع صورة منتج أو إعلان */
+async function uploadImage(target){
+ const isProduct=target==="product";
+ const fileInput=$(isProduct?"pImageFile":"bImageFile");
+ const status=$(isProduct?"pUploadStatus":"bUploadStatus");
+ const preview=$(isProduct?"pImagePreview":"bImagePreview");
+ const urlInput=$(isProduct?"pImage":"bImage");
+
+ const file=fileInput.files&&fileInput.files[0];
+
+ if(!file){
+  notify("اختر صورة أولاً");
+  return;
+ }
+
+ const button=fileInput.parentElement.querySelector("button");
+ button.disabled=true;
+ status.textContent="جاري تجهيز وضغط الصورة...";
+
+ try{
+  const compressed=await compressImage(file);
+  status.textContent="جاري رفع الصورة...";
+
+  const form=new FormData();
+  form.append("image",compressed);
+
+  const result=await api("/admin/images","POST",form);
+
+  if(!result.image_url){
+   throw new Error("تم الرفع لكن الخادم لم يرجع رابط الصورة");
+  }
+
+  urlInput.value=result.image_url;
+  preview.src=result.image_url;
+  preview.classList.remove("hidden");
+  status.textContent="تم رفع الصورة بنجاح";
+  notify("تم رفع الصورة بنجاح");
+
+ }catch(error){
+  status.textContent=error.message;
+  notify(error.message);
+ }finally{
+  button.disabled=false;
+ }
 }
 
 async function login(){
@@ -374,6 +550,10 @@ function clearProductForm(){
  $("pCategory").value="";
  $("pActive").checked=true;
  $("pFeatured").checked=false;
+ $("pImageFile").value="";
+ $("pImagePreview").removeAttribute("src");
+ $("pImagePreview").classList.add("hidden");
+ $("pUploadStatus").textContent="اختر صورة من هاتفك ثم اضغط رفع الصورة.";
  $("productFormTitle").textContent="إضافة منتج جديد";
 }
 
@@ -388,12 +568,20 @@ function editProduct(id){
  $("pStock").value=product.stock??0;
  $("pImage").value=product.image_url||"";
  $("pDescription").value=product.description||"";
-
- // قاعدة البيانات تحفظ اسم القسم في products.category وليس رقم القسم.
  $("pCategory").value=product.category||product.category_id||"";
-
  $("pActive").checked=!!Number(product.active);
  $("pFeatured").checked=!!Number(product.featured??product.is_best_seller);
+
+ $("pImageFile").value="";
+ if(product.image_url){
+  $("pImagePreview").src=product.image_url;
+  $("pImagePreview").classList.remove("hidden");
+  $("pUploadStatus").textContent="الصورة الحالية للمنتج";
+ }else{
+  $("pImagePreview").classList.add("hidden");
+  $("pUploadStatus").textContent="لم يتم تعيين صورة لهذا المنتج";
+ }
+
  $("productFormTitle").textContent="تعديل المنتج";
  window.scrollTo({top:0,behavior:"smooth"});
 }
@@ -415,7 +603,7 @@ async function saveProduct(){
    price,
    old_price:$("pOldPrice").value===""?null:Number($("pOldPrice").value),
    stock:Number($("pStock").value||0),
-   category_id:$("pCategory").value||null,
+   category:$("pCategory").value||"عام",
    image_url:$("pImage").value.trim(),
    description:$("pDescription").value.trim(),
    active:$("pActive").checked,
@@ -428,8 +616,7 @@ async function saveProduct(){
   await loadProducts();
  });
 }
-
-async function deleteProduct(id){
+ async function deleteProduct(id){
  if(!confirm("هل أنت متأكد من حذف المنتج؟"))return;
  await safe(async()=>{
   await api("/admin/products/"+encodeURIComponent(id),"DELETE");
@@ -452,7 +639,6 @@ async function loadCategories(quiet=false){
    </tr>
   `).join("")||'<tr><td colspan="3">لا توجد أقسام</td></tr>';
 
-  // قيمة القائمة هي اسم القسم لأن products.category من نوع TEXT.
   $("pCategory").innerHTML=
    '<option value="">بدون قسم</option>'+
    categoryCache.map(category=>
@@ -495,6 +681,7 @@ async function deleteCategory(id){
 const statusNames={
  pending:"قيد الانتظار",
  processing:"قيد التجهيز",
+ delivery:"قيد التوصيل",
  completed:"مكتمل",
  cancelled:"ملغي"
 };
@@ -561,7 +748,7 @@ async function viewOrder(id){
    items.map(item=>
     (item.name||item.product_name||"منتج")+
     " × "+item.quantity+
-    " = "+item.line_total
+    " = "+(item.line_total??Number(item.price||0)*Number(item.quantity||0))
    ).join("\n")+
    "\n\nالإجمالي: "+order.total+" د.ل"
   );
@@ -663,7 +850,7 @@ async function deleteCoupon(id){
  });
 }
 
-/* الإعلانات: صورة وترتيب وتفعيل فقط */
+/* الإعلانات */
 async function loadBanners(){
  await safe(async()=>{
   const data=await api("/admin/banners");
@@ -683,7 +870,7 @@ async function loadBanners(){
 async function saveBanner(){
  await safe(async()=>{
   const imageUrl=$("bImage").value.trim();
-  if(!imageUrl)throw new Error("أدخل رابط صورة الإعلان");
+  if(!imageUrl)throw new Error("ارفع صورة الإعلان أولاً أو أدخل رابط الصورة");
 
   await api("/admin/banners","POST",{
    image_url:imageUrl,
@@ -692,6 +879,10 @@ async function saveBanner(){
   });
 
   $("bImage").value="";
+  $("bImageFile").value="";
+  $("bImagePreview").removeAttribute("src");
+  $("bImagePreview").classList.add("hidden");
+  $("bUploadStatus").textContent="اختر صورة ثم اضغط رفع الصورة.";
   $("bSort").value="0";
   $("bActive").checked=true;
 
