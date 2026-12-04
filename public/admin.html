@@ -214,7 +214,18 @@ textarea{min-height:75px;resize:vertical}
    <label><input id="sPaused" type="checkbox"> إيقاف استقبال الطلبات مؤقتاً</label>
    <label>رسالة الترحيب</label><textarea id="sWelcome" class="field"></textarea>
    <label>رسالة الإعلان</label><textarea id="sAnnouncement" class="field"></textarea>
+
+   <label>صورة رسالة الإعلان</label>
+   <div class="upload-box">
+    <input id="announcementImageFile" type="file" accept="image/jpeg,image/png,image/webp">
+    <button type="button" class="btn small" onclick="uploadImage('announcement')">رفع صورة الإعلان</button>
+    <div id="announcementUploadStatus" class="upload-status">اختر صورة من هاتفك ثم اضغط رفع الصورة.</div>
+    <img id="announcementImagePreview" class="upload-preview hidden" alt="معاينة صورة رسالة الإعلان">
+   </div>
+   <input id="announcementImage" type="hidden">
+
    <label><input id="sAnnouncementEnabled" type="checkbox"> تفعيل رسالة الإعلان</label>
+   <div class="notice">يمكن عرض رسالة الإعلان بالنص والصورة معاً، أو بالصورة وحدها.</div>
   </div>
   <div class="panel">
    <h3>نظام نقاط الولاء وفئات الزبائن</h3>
@@ -239,7 +250,6 @@ textarea{min-height:75px;resize:vertical}
  </section>
 </div>
 <div id="message"></div>
-
 <script>
 "use strict";
 
@@ -407,13 +417,15 @@ async function compressImage(file){
  );
 }
 
-/* رفع صورة منتج أو إعلان */
+/* رفع صورة منتج أو إعلان أو صورة رسالة الإعلان */
 async function uploadImage(target){
  const isProduct=target==="product";
- const fileInput=$(isProduct?"pImageFile":"bImageFile");
- const status=$(isProduct?"pUploadStatus":"bUploadStatus");
- const preview=$(isProduct?"pImagePreview":"bImagePreview");
- const urlInput=$(isProduct?"pImage":"bImage");
+ const isAnnouncement=target==="announcement";
+
+ const fileInput=$(isProduct?"pImageFile":isAnnouncement?"announcementImageFile":"bImageFile");
+ const status=$(isProduct?"pUploadStatus":isAnnouncement?"announcementUploadStatus":"bUploadStatus");
+ const preview=$(isProduct?"pImagePreview":isAnnouncement?"announcementImagePreview":"bImagePreview");
+ const urlInput=$(isProduct?"pImage":isAnnouncement?"announcementImage":"bImage");
 
  const file=fileInput.files&&fileInput.files[0];
 
@@ -616,7 +628,8 @@ async function saveProduct(){
   await loadProducts();
  });
 }
- async function deleteProduct(id){
+
+async function deleteProduct(id){
  if(!confirm("هل أنت متأكد من حذف المنتج؟"))return;
  await safe(async()=>{
   await api("/admin/products/"+encodeURIComponent(id),"DELETE");
@@ -921,6 +934,20 @@ async function loadSettings(){
   $("sWelcome").value=settings.welcome_message||"";
   $("sAnnouncement").value=settings.announcement_text||"";
 
+  /* تحميل صورة رسالة الإعلان الحالية */
+  const announcementImage=settings.announcement_image||settings.announcementImage||"";
+  $("announcementImage").value=announcementImage;
+
+  if(announcementImage){
+   $("announcementImagePreview").src=announcementImage;
+   $("announcementImagePreview").classList.remove("hidden");
+   $("announcementUploadStatus").textContent="صورة الإعلان الحالية";
+  }else{
+   $("announcementImagePreview").removeAttribute("src");
+   $("announcementImagePreview").classList.add("hidden");
+   $("announcementUploadStatus").textContent="لم يتم اختيار صورة للإعلان";
+  }
+
   const announcementValue=String(settings.announcement_enabled??"false").toLowerCase();
   $("sAnnouncementEnabled").checked=["1","true","yes","on"].includes(announcementValue);
 
@@ -960,6 +987,7 @@ async function saveSettings(){
    orders_paused:$("sPaused").checked?"true":"false",
    welcome_message:$("sWelcome").value,
    announcement_text:$("sAnnouncement").value,
+   announcement_image:$("announcementImage").value.trim(),
    announcement_enabled:$("sAnnouncementEnabled").checked?"true":"false",
    points_per_100:String(pointsAmount),
    points_redeem_rate:String(pointsRate),
