@@ -44,6 +44,7 @@ th{background:#f5f7f4}
 label{font-size:13px;color:#555;display:block;margin-top:8px}
 textarea{min-height:75px;resize:vertical}
 #message{position:fixed;bottom:15px;left:15px;right:15px;max-width:500px;margin:auto;background:#222;color:white;padding:13px;border-radius:10px;display:none;z-index:20;text-align:center}
+.preview{max-width:100px;max-height:65px;object-fit:cover;border-radius:7px}
 @media(min-width:700px){.wrap{padding:22px}.login{margin-top:100px}}
 </style>
 </head>
@@ -103,7 +104,7 @@ textarea{min-height:75px;resize:vertical}
     <input id="pOldPrice" class="field" type="number" min="0" step="0.01" placeholder="السعر السابق">
    </div>
    <div class="row">
-    <select id="pCategory" class="field"><option value="">اختر القسم</option></select>
+    <select id="pCategory" class="field"><option value="">بدون قسم</option></select>
     <input id="pStock" class="field" type="number" min="0" placeholder="الكمية بالمخزون">
    </div>
    <input id="pImage" class="field" placeholder="رابط صورة المنتج المباشر">
@@ -119,7 +120,7 @@ textarea{min-height:75px;resize:vertical}
   </div>
   <div class="panel">
    <div class="row"><h3>قائمة المنتجات</h3><button class="btn small" onclick="loadProducts()">تحديث</button></div>
-   <div class="tablewrap"><table><thead><tr><th>المنتج</th><th>السعر</th><th>المخزون</th><th>الحالة</th><th>الإجراءات</th></tr></thead><tbody id="productsTable"></tbody></table></div>
+   <div class="tablewrap"><table><thead><tr><th>المنتج</th><th>القسم</th><th>السعر</th><th>المخزون</th><th>الحالة</th><th>الإجراءات</th></tr></thead><tbody id="productsTable"></tbody></table></div>
   </div>
  </section>
 
@@ -128,12 +129,10 @@ textarea{min-height:75px;resize:vertical}
   <div class="panel">
    <h3>إضافة قسم</h3>
    <input id="cName" class="field" placeholder="اسم القسم">
-   <input id="cImage" class="field" placeholder="رابط صورة القسم (اختياري)">
-   <input id="cDescription" class="field" placeholder="وصف القسم (اختياري)">
    <input id="cSort" class="field" type="number" placeholder="ترتيب العرض" value="0">
    <button class="btn" onclick="saveCategory()">إضافة القسم</button>
   </div>
-  <div class="panel"><h3>الأقسام الحالية</h3><div class="tablewrap"><table><thead><tr><th>القسم</th><th>الوصف</th><th>الإجراء</th></tr></thead><tbody id="categoriesTable"></tbody></table></div></div>
+  <div class="panel"><h3>الأقسام الحالية</h3><div class="tablewrap"><table><thead><tr><th>القسم</th><th>الترتيب</th><th>الإجراء</th></tr></thead><tbody id="categoriesTable"></tbody></table></div></div>
  </section>
 
  <section id="orders" class="tab hidden">
@@ -174,15 +173,14 @@ textarea{min-height:75px;resize:vertical}
  <section id="banners" class="tab hidden">
   <h2>إعلانات المتجر</h2>
   <div class="panel">
-   <h3>إضافة إعلان</h3>
-   <input id="bTitle" class="field" placeholder="عنوان الإعلان">
-   <textarea id="bText" class="field" placeholder="نص الإعلان"></textarea>
-   <input id="bImage" class="field" placeholder="رابط صورة الإعلان">
-   <input id="bLink" class="field" placeholder="رابط عند الضغط (اختياري)">
+   <h3>إضافة إعلان بصورة</h3>
+   <input id="bImage" class="field" placeholder="رابط صورة الإعلان المباشر">
    <input id="bSort" class="field" type="number" value="0" placeholder="ترتيب العرض">
+   <label><input id="bActive" type="checkbox" checked> الإعلان نشط</label>
    <button class="btn" onclick="saveBanner()">إضافة الإعلان</button>
+   <div class="notice">الإعلان هنا عبارة عن صورة فقط، حسب الحقول الموجودة في قاعدة البيانات.</div>
   </div>
-  <div class="panel"><h3>الإعلانات الحالية</h3><div class="tablewrap"><table><thead><tr><th>العنوان</th><th>النص</th><th>الإجراء</th></tr></thead><tbody id="bannersTable"></tbody></table></div></div>
+  <div class="panel"><h3>الإعلانات الحالية</h3><div class="tablewrap"><table><thead><tr><th>الصورة</th><th>الترتيب</th><th>الحالة</th><th>الإجراء</th></tr></thead><tbody id="bannersTable"></tbody></table></div></div>
  </section>
 
  <section id="settings" class="tab hidden">
@@ -190,21 +188,24 @@ textarea{min-height:75px;resize:vertical}
   <div class="panel">
    <h3>بيانات المتجر والتوصيل</h3>
    <label>اسم المتجر</label><input id="sName" class="field">
-   <label>رقم الهاتف</label><input id="sPhone" class="field">
-   <label>عنوان المتجر</label><input id="sAddress" class="field">
    <label>رسوم التوصيل بالدينار</label><input id="sDelivery" class="field" type="number" min="0">
-   <label><input id="sFree" type="checkbox"> تفعيل التوصيل المجاني</label>
+   <label>الحد الأدنى للتوصيل المجاني</label><input id="sFreeMinimum" class="field" type="number" min="0">
+   <label><input id="sFree" type="checkbox"> تفعيل عرض التوصيل المجاني</label>
    <label>ينتهي التوصيل المجاني بتاريخ (اختياري)</label><input id="sFreeUntil" class="field" type="datetime-local">
+   <div class="notice">التوصيل المجاني لا يُطبق إلا عند تفعيل العرض، وعندما تتجاوز قيمة الطلب الحد المحدد. إذا انتهت المدة يرجع التوصيل العادي تلقائياً.</div>
    <label><input id="sPaused" type="checkbox"> إيقاف استقبال الطلبات مؤقتاً</label>
    <label>رسالة الترحيب</label><textarea id="sWelcome" class="field"></textarea>
+   <label>رسالة الإعلان</label><textarea id="sAnnouncement" class="field"></textarea>
+   <label><input id="sAnnouncementEnabled" type="checkbox"> تفعيل رسالة الإعلان</label>
   </div>
   <div class="panel">
    <h3>نظام نقاط الولاء وفئات الزبائن</h3>
    <div class="row">
     <div><label>كل كم دينار تمنح نقطة؟</label><input id="sPointsAmount" class="field" type="number" min="1"></div>
-    <div><label>عدد نقاط الاستبدال</label><input id="sPointsMin" class="field" type="number" min="1"></div>
-    <div><label>قيمة الخصم بالدينار</label><input id="sPointsRate" class="field" type="number" min="0"></div>
+    <div><label>عدد نقاط الاستبدال</label><input id="sPointsMin" class="field" type="number" value="100" readonly></div>
+    <div><label>قيمة الخصم مقابل 100 نقطة بالدينار</label><input id="sPointsRate" class="field" type="number" min="0"></div>
    </div>
+   <div class="notice">النظام المتفق عليه: كل 100 نقطة = خصم 5 د.ل. عدد نقاط الاستبدال ثابت حالياً على 100 نقطة.</div>
    <div class="row">
     <div><label>حد البرونزي</label><input id="sBronze" class="field" type="number" min="0"></div>
     <div><label>حد الفضي</label><input id="sSilver" class="field" type="number" min="0"></div>
@@ -216,250 +217,593 @@ textarea{min-height:75px;resize:vertical}
 
  <section id="logs" class="tab hidden">
   <h2>سجل حركات النقاط</h2>
-  <div class="panel"><div class="row"><h3>آخر الحركات</h3><button class="btn small" onclick="loadLogs()">تحديث</button></div><div class="tablewrap"><table><thead><tr><th>الزبون</th><th>الطلب</th><th>النقاط</th><th>السبب</th><th>التاريخ</th></tr></thead><tbody id="logsTable"></tbody></table></div></div>
+  <div class="panel"><div class="row"><h3>آخر الحركات</h3><button class="btn small" onclick="loadLogs()">تحديث</button></div><div class="tablewrap"><table><thead><tr><th>هاتف الزبون</th><th>الطلب</th><th>النقاط</th><th>السبب</th><th>التاريخ</th></tr></thead><tbody id="logsTable"></tbody></table></div></div>
  </section>
 </div>
 <div id="message"></div>
 
 <script>
+"use strict";
+
 const API="/api";
+const $=id=>document.getElementById(id);
+
 let token=localStorage.getItem("asima_admin_token")||"";
 let productCache=[],categoryCache=[],customerCache=[];
 
-function notify(text){
- const box=document.getElementById("message");
- box.textContent=text;box.style.display="block";
- setTimeout(()=>box.style.display="none",3000);
+function notify(message){
+ const box=$("message");
+ box.textContent=message;
+ box.style.display="block";
+ clearTimeout(notify.timer);
+ notify.timer=setTimeout(()=>box.style.display="none",3000);
 }
-function esc(v){
- return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function esc(value){
+ return String(value??"").replace(/[&<>"']/g,c=>({
+  "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+ }[c]));
 }
+
+function localDateTime(value){
+ if(!value)return "";
+ const date=new Date(value);
+ if(Number.isNaN(date.getTime()))return String(value).slice(0,16);
+ const offset=date.getTimezoneOffset()*60000;
+ return new Date(date.getTime()-offset).toISOString().slice(0,16);
+}
+
+function dateToISO(value){
+ if(!value)return "";
+ const date=new Date(value);
+ return Number.isNaN(date.getTime())?value:date.toISOString();
+}
+
 async function api(path,method="GET",data){
  const headers={"Content-Type":"application/json"};
  if(token)headers.Authorization="Bearer "+token;
- const res=await fetch(API+path,{method,headers,body:data===undefined?undefined:JSON.stringify(data)});
- const result=await res.json().catch(()=>({}));
- if(!res.ok||result.success===false)throw new Error(result.error||result.message||"تعذر تنفيذ العملية");
+
+ const response=await fetch(API+path,{
+  method,
+  headers,
+  body:data===undefined?undefined:JSON.stringify(data)
+ });
+
+ const result=await response.json().catch(()=>({}));
+ if(!response.ok||result.success===false){
+  if(response.status===401&&token)logout();
+  throw new Error(result.error||result.message||"تعذر تنفيذ العملية");
+ }
  return result;
 }
+
 async function login(){
- const password=document.getElementById("adminPassword").value;
+ const password=$("adminPassword").value;
+ $("loginError").textContent="";
  try{
-  const d=await api("/admin/login","POST",{password});
-  token=d.token;localStorage.setItem("asima_admin_token",token);
+  const data=await api("/admin/login","POST",{password});
+  if(!data.token)throw new Error("لم يتم استلام رمز الدخول");
+  token=data.token;
+  localStorage.setItem("asima_admin_token",token);
   enterApp();
- }catch(e){document.getElementById("loginError").textContent=e.message}
+ }catch(error){
+  $("loginError").textContent=error.message;
+ }
 }
+
 function enterApp(){
- document.getElementById("loginScreen").classList.add("hidden");
- document.getElementById("app").classList.remove("hidden");
- document.getElementById("logoutBtn").classList.remove("hidden");
+ $("loginScreen").classList.add("hidden");
+ $("app").classList.remove("hidden");
+ $("logoutBtn").classList.remove("hidden");
  loadDashboard();
 }
+
 function logout(){
- token="";localStorage.removeItem("asima_admin_token");
- document.getElementById("app").classList.add("hidden");
- document.getElementById("logoutBtn").classList.add("hidden");
- document.getElementById("loginScreen").classList.remove("hidden");
+ token="";
+ localStorage.removeItem("asima_admin_token");
+ $("app").classList.add("hidden");
+ $("logoutBtn").classList.add("hidden");
+ $("loginScreen").classList.remove("hidden");
+ $("adminPassword").value="";
 }
-function showTab(id,btn){
- document.querySelectorAll(".tab").forEach(x=>x.classList.add("hidden"));
- document.getElementById(id).classList.remove("hidden");
- document.querySelectorAll(".nav button").forEach(x=>x.classList.remove("active"));
- btn.classList.add("active");
+
+function showTab(id,button){
+ document.querySelectorAll(".tab").forEach(section=>section.classList.add("hidden"));
+ $(id).classList.remove("hidden");
+
+ document.querySelectorAll(".nav button").forEach(item=>item.classList.remove("active"));
+ button.classList.add("active");
+
  const actions={
-  dashboard:loadDashboard,products:loadProducts,categories:loadCategories,
-  orders:loadOrders,customers:loadCustomers,coupons:loadCoupons,
-  banners:loadBanners,settings:loadSettings,logs:loadLogs
+  dashboard:loadDashboard,
+  products:loadProducts,
+  categories:loadCategories,
+  orders:loadOrders,
+  customers:loadCustomers,
+  coupons:loadCoupons,
+  banners:loadBanners,
+  settings:loadSettings,
+  logs:loadLogs
  };
- actions[id]?.();
+ if(actions[id])actions[id]();
 }
-async function safe(fn){try{await fn()}catch(e){notify(e.message)}}
+
+async function safe(action){
+ try{await action()}
+ catch(error){notify(error.message||"حدث خطأ غير متوقع")}
+}
+
 async function loadDashboard(){
  await safe(async()=>{
-  const d=await api("/admin/dashboard");
-  const s=d.stats||{};
-  statProducts.textContent=s.products??0;
-  statCustomers.textContent=s.customers??0;
-  statOrders.textContent=s.orders??0;
-  statPending.textContent=s.pending_orders??0;
-  statSales.textContent=Number(s.completed_sales||0).toFixed(2);
+  const data=await api("/admin/dashboard");
+  const stats=data.stats||{};
+  $("statProducts").textContent=stats.products??0;
+  $("statCustomers").textContent=stats.customers??0;
+  $("statOrders").textContent=stats.orders??0;
+  $("statPending").textContent=stats.pending_orders??0;
+  $("statSales").textContent=Number(stats.completed_sales||0).toFixed(2);
  });
 }
+
+/* المنتجات */
 async function loadProducts(){
  await safe(async()=>{
-  const d=await api("/admin/products");productCache=d.products||[];
-  productsTable.innerHTML=productCache.map(p=>`<tr>
-   <td>${esc(p.name)}</td><td>${Number(p.price||0).toFixed(2)} د.ل</td>
-   <td>${esc(p.stock)}</td><td>${Number(p.active)?"نشط":"موقوف"}</td>
-   <td><div class="actions"><button class="btn small gold" onclick="editProduct('${esc(p.id)}')">تعديل</button><button class="btn small red" onclick="deleteProduct('${esc(p.id)}')">حذف</button></div></td>
-  </tr>`).join("")||'<tr><td colspan="5">لا توجد منتجات</td></tr>';
+  const data=await api("/admin/products");
+  productCache=data.products||[];
+
+  $("productsTable").innerHTML=productCache.map(product=>`
+   <tr>
+    <td>${esc(product.name)}</td>
+    <td>${esc(product.category||product.category_id||"—")}</td>
+    <td>${Number(product.price||0).toFixed(2)} د.ل</td>
+    <td>${esc(product.stock)}</td>
+    <td>${Number(product.active)?"نشط":"موقوف"}</td>
+    <td><div class="actions">
+     <button class="btn small gold" onclick="editProduct('${esc(product.id)}')">تعديل</button>
+     <button class="btn small red" onclick="deleteProduct('${esc(product.id)}')">حذف</button>
+    </div></td>
+   </tr>
+  `).join("")||'<tr><td colspan="6">لا توجد منتجات</td></tr>';
+
   await loadCategories(true);
  });
 }
+
 function clearProductForm(){
- ["pId","pName","pPrice","pOldPrice","pStock","pImage","pDescription"].forEach(id=>document.getElementById(id).value="");
- pActive.checked=true;pFeatured.checked=false;productFormTitle.textContent="إضافة منتج جديد";
+ ["pId","pName","pPrice","pOldPrice","pStock","pImage","pDescription"].forEach(id=>$(id).value="");
+ $("pCategory").value="";
+ $("pActive").checked=true;
+ $("pFeatured").checked=false;
+ $("productFormTitle").textContent="إضافة منتج جديد";
 }
+
 function editProduct(id){
- const p=productCache.find(x=>String(x.id)===String(id));if(!p)return;
- pId.value=p.id;pName.value=p.name||"";pPrice.value=p.price||0;
- pOldPrice.value=p.old_price||0;pStock.value=p.stock||0;
- pImage.value=p.image_url||"";pDescription.value=p.description||"";
- pCategory.value=p.category_id||"";
- pActive.checked=!!Number(p.active);pFeatured.checked=!!Number(p.featured);
- productFormTitle.textContent="تعديل المنتج";
+ const product=productCache.find(item=>String(item.id)===String(id));
+ if(!product)return;
+
+ $("pId").value=product.id;
+ $("pName").value=product.name||"";
+ $("pPrice").value=product.price??0;
+ $("pOldPrice").value=product.old_price??"";
+ $("pStock").value=product.stock??0;
+ $("pImage").value=product.image_url||"";
+ $("pDescription").value=product.description||"";
+
+ // قاعدة البيانات تحفظ اسم القسم في products.category وليس رقم القسم.
+ $("pCategory").value=product.category||product.category_id||"";
+
+ $("pActive").checked=!!Number(product.active);
+ $("pFeatured").checked=!!Number(product.featured??product.is_best_seller);
+ $("productFormTitle").textContent="تعديل المنتج";
  window.scrollTo({top:0,behavior:"smooth"});
 }
+
 async function saveProduct(){
  await safe(async()=>{
-  const idValue=pId.value;
-  const data={id:idValue||undefined,name:pName.value.trim(),price:Number(pPrice.value),
-   old_price:Number(pOldPrice.value||0),stock:Number(pStock.value||0),
-   category_id:pCategory.value||null,image_url:pImage.value.trim(),
-   description:pDescription.value.trim(),active:pActive.checked,featured:pFeatured.checked};
-  if(!data.name||!Number.isFinite(data.price)||data.price<0)throw Error("أدخل اسم المنتج وسعراً صحيحاً");
+  const idValue=$("pId").value;
+  const name=$("pName").value.trim();
+  const price=Number($("pPrice").value);
+
+  if(!name)throw new Error("أدخل اسم المنتج");
+  if($("pPrice").value===""||!Number.isFinite(price)||price<0){
+   throw new Error("أدخل سعراً صحيحاً");
+  }
+
+  const data={
+   id:idValue||undefined,
+   name,
+   price,
+   old_price:$("pOldPrice").value===""?null:Number($("pOldPrice").value),
+   stock:Number($("pStock").value||0),
+   category_id:$("pCategory").value||null,
+   image_url:$("pImage").value.trim(),
+   description:$("pDescription").value.trim(),
+   active:$("pActive").checked,
+   featured:$("pFeatured").checked
+  };
+
   await api("/admin/products",idValue?"PUT":"POST",data);
-  clearProductForm();notify("تم حفظ المنتج");await loadProducts();
+  clearProductForm();
+  notify("تم حفظ المنتج");
+  await loadProducts();
  });
 }
+
 async function deleteProduct(id){
  if(!confirm("هل أنت متأكد من حذف المنتج؟"))return;
- await safe(async()=>{await api("/admin/products/"+encodeURIComponent(id),"DELETE");notify("تم حذف المنتج");loadProducts()});
+ await safe(async()=>{
+  await api("/admin/products/"+encodeURIComponent(id),"DELETE");
+  notify("تم حذف المنتج");
+  await loadProducts();
+ });
 }
+
+/* الأقسام */
 async function loadCategories(quiet=false){
  try{
-  const d=await api("/admin/categories");categoryCache=d.categories||[];
-  categoriesTable.innerHTML=categoryCache.map(c=>`<tr><td>${esc(c.name)}</td><td>${esc(c.description)}</td><td><button class="btn small red" onclick="deleteCategory('${esc(c.id)}')">حذف</button></td></tr>`).join("")||'<tr><td colspan="3">لا توجد أقسام</td></tr>';
-  pCategory.innerHTML='<option value="">بدون قسم</option>'+categoryCache.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
- }catch(e){if(!quiet)notify(e.message)}
+  const data=await api("/admin/categories");
+  categoryCache=data.categories||[];
+
+  $("categoriesTable").innerHTML=categoryCache.map(category=>`
+   <tr>
+    <td>${esc(category.name)}</td>
+    <td>${esc(category.sort_order??0)}</td>
+    <td><button class="btn small red" onclick="deleteCategory('${esc(category.id)}')">حذف</button></td>
+   </tr>
+  `).join("")||'<tr><td colspan="3">لا توجد أقسام</td></tr>';
+
+  // قيمة القائمة هي اسم القسم لأن products.category من نوع TEXT.
+  $("pCategory").innerHTML=
+   '<option value="">بدون قسم</option>'+
+   categoryCache.map(category=>
+    `<option value="${esc(category.name)}">${esc(category.name)}</option>`
+   ).join("");
+
+ }catch(error){
+  if(!quiet)notify(error.message);
+ }
 }
+
 async function saveCategory(){
  await safe(async()=>{
-  if(!cName.value.trim())throw Error("اكتب اسم القسم");
-  await api("/admin/categories","POST",{name:cName.value.trim(),image_url:cImage.value.trim(),description:cDescription.value.trim(),sort_order:Number(cSort.value||0),active:true});
-  cName.value="";cImage.value="";cDescription.value="";notify("تمت إضافة القسم");loadCategories();
+  const name=$("cName").value.trim();
+  if(!name)throw new Error("اكتب اسم القسم");
+
+  await api("/admin/categories","POST",{
+   name,
+   sort_order:Number($("cSort").value||0),
+   active:true
+  });
+
+  $("cName").value="";
+  $("cSort").value="0";
+  notify("تمت إضافة القسم");
+  await loadCategories();
  });
 }
+
 async function deleteCategory(id){
- if(!confirm("حذف هذا القسم؟"))return;
- await safe(async()=>{await api("/admin/categories/"+encodeURIComponent(id),"DELETE");notify("تم حذف القسم");loadCategories()});
+ if(!confirm("هل تريد إيقاف هذا القسم؟"))return;
+ await safe(async()=>{
+  await api("/admin/categories/"+encodeURIComponent(id),"DELETE");
+  notify("تم تحديث القسم");
+  await loadCategories();
+ });
 }
-const statusNames={pending:"قيد الانتظار",processing:"قيد التجهيز",completed:"مكتمل",cancelled:"ملغي"};
+
+/* الطلبات */
+const statusNames={
+ pending:"قيد الانتظار",
+ processing:"قيد التجهيز",
+ completed:"مكتمل",
+ cancelled:"ملغي"
+};
+
 async function loadOrders(){
  await safe(async()=>{
-  const d=await api("/admin/orders");const rows=d.orders||[];
-  ordersTable.innerHTML=rows.map(o=>`<tr>
-   <td>${esc(o.order_number||o.id)}</td><td>${esc(o.customer_name)}</td>
-   <td>${esc(o.phone)}</td><td>${Number(o.total||0).toFixed(2)} د.ل</td>
-   <td><span class="tag">${statusNames[o.status]||esc(o.status)}</span></td>
-   <td><select id="st_${esc(o.id)}" class="field">${Object.entries(statusNames).map(([k,v])=>`<option value="${k}" ${o.status===k?"selected":""}>${v}</option>`).join("")}</select><button class="btn small" onclick="changeOrder('${esc(o.id)}')">حفظ</button></td>
-   <td><div class="actions"><button class="btn small red" onclick="deleteOrder('${esc(o.id)}')">حذف</button><button class="btn small gray" onclick="viewOrder('${esc(o.id)}')">تفاصيل</button></div></td>
-  </tr>`).join("")||'<tr><td colspan="7">لا توجد طلبات</td></tr>';
+  const data=await api("/admin/orders");
+  const rows=data.orders||[];
+
+  $("ordersTable").innerHTML=rows.map(order=>`
+   <tr>
+    <td>${esc(order.order_number||order.id)}</td>
+    <td>${esc(order.customer_name)}</td>
+    <td>${esc(order.phone)}</td>
+    <td>${Number(order.total||0).toFixed(2)} د.ل</td>
+    <td><span class="tag">${statusNames[order.status]||esc(order.status)}</span></td>
+    <td>
+     <select id="st_${esc(order.id)}" class="field">
+      ${Object.entries(statusNames).map(([key,value])=>
+       `<option value="${key}" ${order.status===key?"selected":""}>${value}</option>`
+      ).join("")}
+     </select>
+     <button class="btn small" onclick="changeOrder('${esc(order.id)}')">حفظ</button>
+    </td>
+    <td><div class="actions">
+     <button class="btn small red" onclick="deleteOrder('${esc(order.id)}')">حذف</button>
+     <button class="btn small gray" onclick="viewOrder('${esc(order.id)}')">تفاصيل</button>
+    </div></td>
+   </tr>
+  `).join("")||'<tr><td colspan="7">لا توجد طلبات</td></tr>';
  });
 }
+
 async function changeOrder(id){
- await safe(async()=>{await api("/admin/orders/"+encodeURIComponent(id),"PATCH",{status:document.getElementById("st_"+id).value});notify("تم تحديث حالة الطلب");loadOrders()});
+ await safe(async()=>{
+  const status=$("st_"+id).value;
+  await api("/admin/orders/"+encodeURIComponent(id),"PATCH",{status});
+  notify("تم تحديث حالة الطلب");
+  await loadOrders();
+ });
 }
+
 async function deleteOrder(id){
  if(!confirm("سيتم إخفاء الطلب من القائمة. هل تريد المتابعة؟"))return;
- await safe(async()=>{await api("/admin/orders/"+encodeURIComponent(id),"DELETE");notify("تم حذف الطلب");loadOrders()});
+ await safe(async()=>{
+  await api("/admin/orders/"+encodeURIComponent(id),"DELETE");
+  notify("تم حذف الطلب");
+  await loadOrders();
+ });
 }
+
 async function viewOrder(id){
  await safe(async()=>{
-  const d=await api("/admin/orders/"+encodeURIComponent(id));
-  const o=d.order||{},items=d.items||[];
-  alert("الطلب: "+(o.order_number||o.id)+"\nالاسم: "+(o.customer_name||"")+"\nالهاتف: "+(o.phone||"")+"\nالعنوان: "+(o.address||"")+"\n\n"+items.map(x=>x.product_name+" × "+x.quantity+" = "+x.line_total).join("\n")+"\n\nالإجمالي: "+o.total+" د.ل");
+  const data=await api("/admin/orders/"+encodeURIComponent(id));
+  const order=data.order||{};
+  const items=data.items||[];
+
+  alert(
+   "الطلب: "+(order.order_number||order.id)+
+   "\nالاسم: "+(order.customer_name||"")+
+   "\nالهاتف: "+(order.phone||"")+
+   "\nالعنوان: "+(order.address||"")+
+   "\n\n"+
+   items.map(item=>
+    (item.name||item.product_name||"منتج")+
+    " × "+item.quantity+
+    " = "+item.line_total
+   ).join("\n")+
+   "\n\nالإجمالي: "+order.total+" د.ل"
+  );
  });
 }
+
+/* الزبائن والنقاط */
 async function loadCustomers(){
  await safe(async()=>{
-  const d=await api("/admin/customers");customerCache=d.customers||[];
-  customersTable.innerHTML=customerCache.map(c=>`<tr>
-   <td>${esc(c.name)}</td><td>${esc(c.phone)}</td><td>${esc(c.points)}</td>
-   <td>${Number(c.total_spent||0).toFixed(2)} د.ل</td><td><span class="tag">${esc(c.tier||"عادي")}</span></td>
-   <td><button class="btn small gold" onclick="grantPoints('${esc(c.id)}','${esc(c.name)}')">منح / خصم</button></td>
-  </tr>`).join("")||'<tr><td colspan="6">لا يوجد زبائن</td></tr>';
+  const data=await api("/admin/customers");
+  customerCache=data.customers||[];
+
+  $("customersTable").innerHTML=customerCache.map(customer=>`
+   <tr>
+    <td>${esc(customer.name)}</td>
+    <td>${esc(customer.phone)}</td>
+    <td>${esc(customer.points)}</td>
+    <td>${Number(customer.total_spent||0).toFixed(2)} د.ل</td>
+    <td><span class="tag">${esc(customer.tier||"عادي")}</span></td>
+    <td><button class="btn small gold" onclick="grantPoints('${esc(customer.id)}','${esc(customer.name)}')">منح / خصم</button></td>
+   </tr>
+  `).join("")||'<tr><td colspan="6">لا يوجد زبائن</td></tr>';
  });
 }
+
 async function grantPoints(id,name){
  const amount=prompt("أدخل عدد النقاط. استخدم رقماً سالباً لخصم نقاط من "+name);
  if(amount===null)return;
- const points=Number(amount);if(!Number.isInteger(points)||points===0)return notify("أدخل عدداً صحيحاً غير صفر");
+
+ const points=Number(amount);
+ if(!Number.isInteger(points)||points===0){
+  notify("أدخل عدداً صحيحاً غير صفر");
+  return;
+ }
+
  const reason=prompt("سبب التعديل","تعديل يدوي من الإدارة")||"تعديل يدوي من الإدارة";
- await safe(async()=>{await api("/admin/customers/"+encodeURIComponent(id)+"/points","POST",{points,reason});notify("تم تعديل النقاط");loadCustomers()});
+
+ await safe(async()=>{
+  await api("/admin/customers/"+encodeURIComponent(id)+"/points","POST",{points,reason});
+  notify("تم تعديل النقاط");
+  await loadCustomers();
+ });
 }
+
+/* الكوبونات */
 async function loadCoupons(){
  await safe(async()=>{
-  const d=await api("/admin/coupons");const rows=d.coupons||[];
-  couponsTable.innerHTML=rows.map(c=>`<tr><td>${esc(c.code)}</td><td>${c.type==="percent"?"نسبة مئوية":"مبلغ ثابت"}</td><td>${esc(c.value)}${c.type==="percent"?"%":" د.ل"}</td><td>${esc(c.used_count||0)} / ${Number(c.max_uses||0)||"بلا حد"}</td><td><button class="btn small red" onclick="deleteCoupon('${esc(c.id)}')">حذف</button></td></tr>`).join("")||'<tr><td colspan="5">لا توجد كوبونات</td></tr>';
+  const data=await api("/admin/coupons");
+  const rows=data.coupons||[];
+
+  $("couponsTable").innerHTML=rows.map(coupon=>`
+   <tr>
+    <td>${esc(coupon.code)}</td>
+    <td>${coupon.type==="percent"?"نسبة مئوية":"مبلغ ثابت"}</td>
+    <td>${esc(coupon.value)}${coupon.type==="percent"?"%":" د.ل"}</td>
+    <td>${esc(coupon.used_count||0)} / ${Number(coupon.max_uses||0)||"بلا حد"}</td>
+    <td><button class="btn small red" onclick="deleteCoupon('${esc(coupon.id)}')">حذف</button></td>
+   </tr>
+  `).join("")||'<tr><td colspan="5">لا توجد كوبونات</td></tr>';
  });
 }
+
 async function saveCoupon(){
  await safe(async()=>{
-  const code=couponCode.value.trim().toUpperCase(),value=Number(couponValue.value);
-  if(!code||!value||value<=0)throw Error("أدخل رمز الكوبون وقيمة الخصم");
-  await api("/admin/coupons","POST",{code,type:couponType.value,value,min_order:Number(couponMin.value||0),max_uses:Number(couponUses.value||0),expires_at:couponExpiry.value,active:true});
-  couponCode.value="";couponValue.value="";couponMin.value="";couponUses.value="";couponExpiry.value="";
-  notify("تم إنشاء الكوبون");loadCoupons();
+  const code=$("couponCode").value.trim().toUpperCase();
+  const value=Number($("couponValue").value);
+
+  if(!code||!Number.isFinite(value)||value<=0){
+   throw new Error("أدخل رمز الكوبون وقيمة خصم صحيحة");
+  }
+
+  await api("/admin/coupons","POST",{
+   code,
+   type:$("couponType").value,
+   value,
+   min_order:Number($("couponMin").value||0),
+   max_uses:Number($("couponUses").value||0),
+   expires_at:$("couponExpiry").value?dateToISO($("couponExpiry").value):"",
+   active:true
+  });
+
+  $("couponCode").value="";
+  $("couponValue").value="";
+  $("couponMin").value="";
+  $("couponUses").value="";
+  $("couponExpiry").value="";
+
+  notify("تم إنشاء الكوبون");
+  await loadCoupons();
  });
 }
+
 async function deleteCoupon(id){
  if(!confirm("حذف الكوبون؟"))return;
- await safe(async()=>{await api("/admin/coupons/"+encodeURIComponent(id),"DELETE");notify("تم حذف الكوبون");loadCoupons()});
+ await safe(async()=>{
+  await api("/admin/coupons/"+encodeURIComponent(id),"DELETE");
+  notify("تم حذف الكوبون");
+  await loadCoupons();
+ });
 }
+
+/* الإعلانات: صورة وترتيب وتفعيل فقط */
 async function loadBanners(){
  await safe(async()=>{
-  const d=await api("/admin/banners");const rows=d.banners||[];
-  bannersTable.innerHTML=rows.map(b=>`<tr><td>${esc(b.title)}</td><td>${esc(b.text)}</td><td><button class="btn small red" onclick="deleteBanner('${esc(b.id)}')">حذف</button></td></tr>`).join("")||'<tr><td colspan="3">لا توجد إعلانات</td></tr>';
+  const data=await api("/admin/banners");
+  const rows=data.banners||[];
+
+  $("bannersTable").innerHTML=rows.map(banner=>`
+   <tr>
+    <td>${banner.image_url?`<img class="preview" src="${esc(banner.image_url)}" alt="إعلان">`:"—"}</td>
+    <td>${esc(banner.sort_order??0)}</td>
+    <td>${Number(banner.active)?"نشط":"موقوف"}</td>
+    <td><button class="btn small red" onclick="deleteBanner('${esc(banner.id)}')">حذف</button></td>
+   </tr>
+  `).join("")||'<tr><td colspan="4">لا توجد إعلانات</td></tr>';
  });
 }
+
 async function saveBanner(){
  await safe(async()=>{
-  if(!bTitle.value.trim()&&!bText.value.trim())throw Error("أدخل عنوان الإعلان أو نصه");
-  await api("/admin/banners","POST",{title:bTitle.value.trim(),text:bText.value.trim(),image_url:bImage.value.trim(),link_url:bLink.value.trim(),sort_order:Number(bSort.value||0),active:true});
-  bTitle.value="";bText.value="";bImage.value="";bLink.value="";notify("تمت إضافة الإعلان");loadBanners();
+  const imageUrl=$("bImage").value.trim();
+  if(!imageUrl)throw new Error("أدخل رابط صورة الإعلان");
+
+  await api("/admin/banners","POST",{
+   image_url:imageUrl,
+   sort_order:Number($("bSort").value||0),
+   active:$("bActive").checked
+  });
+
+  $("bImage").value="";
+  $("bSort").value="0";
+  $("bActive").checked=true;
+
+  notify("تمت إضافة الإعلان");
+  await loadBanners();
  });
 }
+
 async function deleteBanner(id){
  if(!confirm("حذف الإعلان؟"))return;
- await safe(async()=>{await api("/admin/banners/"+encodeURIComponent(id),"DELETE");notify("تم حذف الإعلان");loadBanners()});
-}
-async function loadSettings(){
  await safe(async()=>{
-  const d=await api("/admin/settings"),s=d.settings||{};
-  sName.value=s.store_name||"";sPhone.value=s.store_phone||"";sAddress.value=s.store_address||"";
-  sDelivery.value=s.delivery_fee||0;sFree.checked=s.free_delivery==="1";
-  sFreeUntil.value=s.free_delivery_until||"";sPaused.checked=s.orders_paused==="1";
-  sWelcome.value=s.welcome_message||"";
-  sPointsAmount.value=s.points_per_amount||100;sPointsMin.value=s.points_redeem_min||100;
-  sPointsRate.value=s.points_discount_rate||5;
-  sBronze.value=s.tier_bronze||500;sSilver.value=s.tier_silver||2000;sGold.value=s.tier_gold||5000;
+  await api("/admin/banners/"+encodeURIComponent(id),"DELETE");
+  notify("تم حذف الإعلان");
+  await loadBanners();
  });
 }
+
+/* الإعدادات */
+async function loadSettings(){
+ await safe(async()=>{
+  const data=await api("/admin/settings");
+  const settings=data.settings||{};
+
+  $("sName").value=settings.store_name||"";
+  $("sDelivery").value=settings.delivery_fee??15;
+  $("sFreeMinimum").value=settings.free_delivery_minimum??50;
+
+  const freeValue=String(settings.free_delivery_enabled??"false").toLowerCase();
+  $("sFree").checked=["1","true","yes","on"].includes(freeValue);
+
+  $("sFreeUntil").value=localDateTime(settings.free_delivery_until||"");
+
+  const pausedValue=String(settings.orders_paused??"false").toLowerCase();
+  $("sPaused").checked=["1","true","yes","on"].includes(pausedValue);
+
+  $("sWelcome").value=settings.welcome_message||"";
+  $("sAnnouncement").value=settings.announcement_text||"";
+
+  const announcementValue=String(settings.announcement_enabled??"false").toLowerCase();
+  $("sAnnouncementEnabled").checked=["1","true","yes","on"].includes(announcementValue);
+
+  $("sPointsAmount").value=settings.points_per_100??100;
+  $("sPointsMin").value=100;
+  $("sPointsRate").value=settings.points_redeem_rate??5;
+
+  $("sBronze").value=settings.tier_bronze??500;
+  $("sSilver").value=settings.tier_silver??1500;
+  $("sGold").value=settings.tier_gold??3000;
+ });
+}
+
 async function saveSettings(){
  await safe(async()=>{
-  await api("/admin/settings","POST",{
-   store_name:sName.value.trim(),store_phone:sPhone.value.trim(),store_address:sAddress.value.trim(),
-   delivery_fee:String(sDelivery.value||0),free_delivery:sFree.checked?"1":"0",
-   free_delivery_until:sFreeUntil.value,orders_paused:sPaused.checked?"1":"0",
-   welcome_message:sWelcome.value,
-   points_per_amount:String(sPointsAmount.value||100),
-   points_redeem_min:String(sPointsMin.value||100),
-   points_discount_rate:String(sPointsRate.value||5),
-   tier_bronze:String(sBronze.value||500),tier_silver:String(sSilver.value||2000),
-   tier_gold:String(sGold.value||5000)
-  });
+  const bronze=Number($("sBronze").value||500);
+  const silver=Number($("sSilver").value||1500);
+  const gold=Number($("sGold").value||3000);
+
+  if(bronze<0||silver<0||gold<0||silver<bronze||gold<silver){
+   throw new Error("راجع حدود الفئات: الفضي لا يقل عن البرونزي والذهبي لا يقل عن الفضي");
+  }
+
+  const pointsAmount=Number($("sPointsAmount").value||100);
+  const pointsRate=Number($("sPointsRate").value||5);
+
+  if(pointsAmount<=0||pointsRate<0){
+   throw new Error("راجع إعدادات نقاط الولاء");
+  }
+
+  const settings={
+   store_name:$("sName").value.trim(),
+   delivery_fee:String($("sDelivery").value||0),
+   free_delivery_minimum:String($("sFreeMinimum").value||50),
+   free_delivery_enabled:$("sFree").checked?"true":"false",
+   free_delivery_until:$("sFreeUntil").value?dateToISO($("sFreeUntil").value):"",
+   orders_paused:$("sPaused").checked?"true":"false",
+   welcome_message:$("sWelcome").value,
+   announcement_text:$("sAnnouncement").value,
+   announcement_enabled:$("sAnnouncementEnabled").checked?"true":"false",
+   points_per_100:String(pointsAmount),
+   points_redeem_rate:String(pointsRate),
+   tier_bronze:String(bronze),
+   tier_silver:String(silver),
+   tier_gold:String(gold)
+  };
+
+  await api("/admin/settings","POST",settings);
   notify("تم حفظ إعدادات المتجر");
  });
 }
+
+/* سجل النقاط */
 async function loadLogs(){
  await safe(async()=>{
-  const d=await api("/admin/point-logs"),rows=d.logs||[];
-  logsTable.innerHTML=rows.map(x=>`<tr><td>${esc(x.customer_id)}</td><td>${esc(x.order_id||"—")}</td><td>${esc(x.points)}</td><td>${esc(x.reason)}</td><td>${esc(x.created_at)}</td></tr>`).join("")||'<tr><td colspan="5">لا توجد حركات نقاط</td></tr>';
+  const data=await api("/admin/point-logs");
+  const rows=data.logs||[];
+
+  $("logsTable").innerHTML=rows.map(log=>`
+   <tr>
+    <td>${esc(log.phone||"—")}</td>
+    <td>${esc(log.order_id||"—")}</td>
+    <td>${esc(log.points)}</td>
+    <td>${esc(log.description||log.reason||"—")}</td>
+    <td>${esc(log.created_at||"—")}</td>
+   </tr>
+  `).join("")||'<tr><td colspan="5">لا توجد حركات نقاط</td></tr>';
  });
 }
-document.getElementById("adminPassword").addEventListener("keydown",e=>{if(e.key==="Enter")login()});
+
+$("adminPassword").addEventListener("keydown",event=>{
+ if(event.key==="Enter")login();
+});
+
 if(token)enterApp();
 </script>
 </body>
