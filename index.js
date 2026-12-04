@@ -43,7 +43,7 @@ async function createPassword(password) {
   const bits = await crypto.subtle.deriveBits({
     name: "PBKDF2",
     salt,
-    iterations: 120000,
+    iterations: 100000,
     hash: "SHA-256"
   }, key, 256);
 
@@ -63,7 +63,7 @@ async function verifyPassword(password, saltText, hashText) {
     const bits = await crypto.subtle.deriveBits({
       name: "PBKDF2",
       salt: unb64(saltText),
-      iterations: 120000,
+      iterations: 100000,
       hash: "SHA-256"
     }, key, 256);
 
@@ -301,10 +301,6 @@ async function getCustomerPoints(db, phone, fallback = 0) {
   return Math.max(0, number(row?.points ?? fallback));
 }
 
-/*
-  إضافة أو خصم النقاط مع مزامنة الجداول الثلاثة.
-  تستخدم للإدارة والحركات اليدوية.
-*/
 async function addPoints(db, phone, points, description, orderId = null) {
   points = Math.trunc(number(points));
   if (!phone || !points) return;
@@ -436,8 +432,8 @@ async function publicConfig(db, env) {
       banners
     }
   };
+  
 }
-
 async function api(req, env, url) {
   const db = env.DB;
   const path = url.pathname.replace(/\/+$/, "") || "/";
@@ -471,7 +467,7 @@ async function api(req, env, url) {
     return json({ success: true, token });
   }
 
-  /* تسجيل حساب زبون: المسار القديم والجديد */
+  /* تسجيل حساب زبون */
   if (
     ["/api/customer/register", "/api/auth/register"].includes(path) &&
     method === "POST"
@@ -585,7 +581,7 @@ async function api(req, env, url) {
     return json({ success: true, token }, 201);
   }
 
-  /* دخول الزبون: المسار القديم والجديد */
+  /* دخول الزبون */
   if (
     ["/api/customer/login", "/api/auth/login"].includes(path) &&
     method === "POST"
@@ -700,7 +696,7 @@ async function api(req, env, url) {
     return json({ success: true, customer, user: customer });
   }
 
-  /* نقاط الزبون وسجل الحركات */
+  /* نقاط الزبون */
   if (path === "/api/account/points" && method === "GET") {
     const user = await customerOnly(req, env);
     if (!user) return error("سجل دخولك أولاً", 401);
@@ -813,7 +809,7 @@ async function api(req, env, url) {
     });
   }
 
-  /* إنشاء طلب وحجز الموارد داخل D1 batch واحدة */
+  /* إنشاء الطلبات */
   if (path === "/api/orders" && method === "POST") {
     const paused = await getSetting(db, "orders_paused", "false");
 
@@ -863,9 +859,6 @@ async function api(req, env, url) {
       return error("رقم الهاتف لا يطابق الحساب المسجل", 403);
     }
 
-    /*
-      دمج تكرار المنتج في السلة قبل فحص المخزون.
-    */
     const quantities = new Map();
 
     for (const item of inputItems) {
@@ -920,7 +913,6 @@ async function api(req, env, url) {
 
     subtotal = money(subtotal);
 
-    /* التحقق من الكوبون */
     let couponCode = "";
     let couponDiscountValue = 0;
 
@@ -948,7 +940,6 @@ async function api(req, env, url) {
       couponDiscountValue = couponDiscount(coupon, subtotal);
     }
 
-    /* حساب النقاط */
     let pointsUsed = 0;
     let pointsDiscount = 0;
 
@@ -978,7 +969,6 @@ async function api(req, env, url) {
       pointsDiscount = money((pointsUsed / 100) * redeemRate);
     }
 
-    /* منع تجاوز قيمة الخصومات لقيمة المنتجات */
     if (couponDiscountValue + pointsDiscount > subtotal) {
       const remaining = Math.max(0, subtotal - couponDiscountValue);
       const redeemRate = await getPointsRate(db);
@@ -998,7 +988,6 @@ async function api(req, env, url) {
       money(couponDiscountValue + pointsDiscount)
     );
 
-    /* التوصيل */
     const normalDelivery = money(
       await getSetting(
         db,
@@ -1039,12 +1028,6 @@ async function api(req, env, url) {
       total - productCost - actualDeliveryCost
     );
 
-    /*
-      بناء شرط التحقق داخل INSERT نفسه.
-      إذا لم يعد المخزون أو الكوبون أو رصيد النقاط كافياً،
-      يحاول INSERT إدخال customer_name بقيمة NULL،
-      فيفشل شرط NOT NULL وتُلغى D1 batch كاملة.
-    */
     const guards = [];
     const guardValues = [];
 
@@ -1128,7 +1111,6 @@ async function api(req, env, url) {
       )
     );
 
-    /* حجز المخزون بشرط توفر الكمية */
     for (const item of normalized) {
       statements.push(
         db.prepare(`
@@ -1146,7 +1128,6 @@ async function api(req, env, url) {
       );
     }
 
-    /* حجز الكوبون */
     if (couponCode) {
       statements.push(
         db.prepare(`
@@ -1161,7 +1142,6 @@ async function api(req, env, url) {
       );
     }
 
-    /* خصم النقاط ومزامنة الأرصدة */
     if (customer && pointsUsed > 0) {
       statements.push(
         db.prepare(`
@@ -1202,7 +1182,6 @@ async function api(req, env, url) {
       );
     }
 
-    /* حفظ بيانات الخصم الإضافية */
     statements.push(
       db.prepare(`
         INSERT INTO order_extras
@@ -1211,7 +1190,6 @@ async function api(req, env, url) {
       `).bind(couponCode, finalDiscount)
     );
 
-    /* تسجيل حركة استبدال النقاط */
     if (customer && pointsUsed > 0) {
       statements.push(
         db.prepare(`
@@ -1513,11 +1491,6 @@ async function api(req, env, url) {
     });
   }
 
-  /*
-    تغيير حالة الطلب.
-    تحديث الحالة ومنح النقاط وحفظ علامة المنح تتم في batch واحدة.
-    earned_points = -2 تعني تمت المعالجة وكان المستحق صفراً.
-  */
   if (orderMatch && method === "PATCH") {
     const orderId = Number(orderMatch[1]);
     const d = await body(req);
