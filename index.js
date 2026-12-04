@@ -663,25 +663,27 @@ async function api(req, env, url) {
   }
 
 
-  /* المنتجات العامة */
+  /* المنتجات العامة مع البحث والتصنيف والعروض */
   if (path === "/api/products" && method === "GET") {
+    const params = url.searchParams;
+    const category = text(params.get("category") || "all", 100);
+    const query = text(params.get("q") || "", 120);
+    const offersOnly = ["1", "true", "yes"].includes(String(params.get("offers") || "").toLowerCase());
+    const bestOnly = ["1", "true", "yes"].includes(String(params.get("featured") || "").toLowerCase());
+    const where = ["active=1", "(deleted_at IS NULL OR deleted_at='')"];
+    const values = [];
+    if (category && category !== "all") { where.push("LOWER(category)=LOWER(?)"); values.push(category); }
+    if (query) { where.push("(name LIKE ? OR description LIKE ? OR category LIKE ?)"); values.push("%"+query+"%", "%"+query+"%", "%"+query+"%"); }
+    if (offersOnly) where.push("(is_offer=1 OR (old_price IS NOT NULL AND old_price>price))");
+    if (bestOnly) where.push("is_best_seller=1");
     const rows = await db.prepare(`
-      SELECT id,name,description,category,
-        category AS category_id,
-        price,old_price,image_url,stock,
-        is_offer,is_best_seller,
-        is_best_seller AS featured,
-        active,created_at
-      FROM products
-      WHERE active=1
-        AND (deleted_at IS NULL OR deleted_at='')
+      SELECT id,name,description,category,category AS category_id,
+        price,old_price,image_url,stock,is_offer,is_best_seller,
+        is_best_seller AS featured,active,created_at
+      FROM products WHERE ${where.join(" AND ")}
       ORDER BY is_best_seller DESC,is_offer DESC,created_at DESC
-    `).all();
-
-    return json({
-      success: true,
-      products: rows.results || []
-    });
+    `).bind(...values).all();
+    return json({ success: true, products: rows.results || [] });
   }
 
   /* الأقسام العامة */
@@ -771,6 +773,22 @@ async function api(req, env, url) {
       transactions: rows.results || [],
       logs: rows.results || []
     });
+  }
+
+  /* القسائم المخصصة لحساب الزبون */
+  if (path === "/api/customer/coupons" && method === "GET") {
+    const user = await customerOnly(req, env);
+    if (!user) return error("سجل دخولك أولاً", 401);
+    const rows = await db.prepare(`
+      SELECT c.code,c.discount_type,c.discount_value,c.min_subtotal,c.expires_at,
+        cc.assigned_at
+      FROM customer_coupons cc
+      JOIN coupons c ON c.id=cc.coupon_id
+      WHERE cc.phone=? AND cc.used=0 AND c.active=1
+        AND (c.expires_at IS NULL OR c.expires_at='' OR c.expires_at>=?)
+      ORDER BY cc.assigned_at DESC
+    `).bind(user.phone, now()).all();
+    return json({ success: true, coupons: rows.results || [] });
   }
 
   /* طلبات الزبون */
@@ -1069,7 +1087,10 @@ async function api(req, env, url) {
     ));
 
     const itemsJson = JSON.stringify(normalized);
-    const payment = text(d.payment_method || "cash", 30);
+    const payment = text(d.payment_method || "cash", 30).toLowerCase();
+    if (!["cash", "services"].includes(payment)) {
+      return error("طريقة الدفع غير صحيحة. اختر كاش أو خدمات");
+    }
 
     const actualDeliveryCost = fulfillment === "pickup"
       ? 0
@@ -1191,6 +1212,16 @@ async function api(req, env, url) {
             AND min_subtotal<=?
         `).bind(couponCode, created, subtotal)
       );
+      if (customer) {
+        statements.push(
+          db.prepare(`
+            UPDATE customer_coupons
+            SET used=1,used_at=?
+            WHERE phone=? AND coupon_id=(SELECT id FROM coupons WHERE code=?)
+              AND used=0
+          `).bind(created, phone, couponCode)
+        );
+      }
     }
 
     if (customer && pointsUsed > 0) {
@@ -1301,8 +1332,11 @@ async function api(req, env, url) {
           discount: finalDiscount,
           delivery_fee: delivery,
           total,
+          payment_method: payment,
           status: "جديد"
-        }
+        },
+        items: normalized,
+        whatsapp_number: env.WHATSAPP_NUMBER || ""
       }, 201);
 
     } catch (e) {
@@ -1469,7 +1503,7 @@ async function api(req, env, url) {
   }
 
   /* لوحة الإحصائيات */
-  if (path === "/api/admin/dashboard" && method === "GET") {
+  if (["/api/admin/dashboard", "/api/admin/stats"].includes(path) && method === "GET") {
     const products = await db.prepare(`
       SELECT COUNT(*) AS n
       FROM products
@@ -1529,12 +1563,13 @@ async function api(req, env, url) {
     });
   }
 
+  const productUpdateMatch = path.match(/^\/api\/admin\/products\/(\d+)$/);
   if (
-    path === "/api/admin/products" &&
+    (path === "/api/admin/products" || productUpdateMatch) &&
     ["POST", "PUT"].includes(method)
   ) {
     const d = await body(req);
-    const productId = integer(d.id);
+    const productId = integer(d.id || productUpdateMatch?.[1]);
     const name = text(d.name, 150);
     const price = money(d.price);
 
@@ -1662,10 +1697,10 @@ async function api(req, env, url) {
   if (path === "/api/admin/orders" && method === "GET") {
     const rows = await db.prepare(`
       SELECT * FROM orders
-      WHERE deleted_at IS NULL OR deleted_at=''
+      WHERE (?=1 OR deleted_at IS NULL OR deleted_at='')
       ORDER BY created_at DESC
       LIMIT 500
-    `).all();
+    `).bind(url.searchParams.get("include_deleted") === "1" ? 1 : 0).all();
 
     const orders = (rows.results || []).map(order => ({
       ...order,
@@ -1881,7 +1916,7 @@ async function api(req, env, url) {
   }
 
   const pointsMatch = path.match(
-    /^\/api\/admin\/customers\/(\d+)\/points$/
+    /^\/api\/admin\/customers\/([^/]+)\/points$/
   );
 
   if (pointsMatch && method === "POST") {
@@ -1889,8 +1924,10 @@ async function api(req, env, url) {
     const customerId = Number(pointsMatch[1]);
 
     const customer = await db.prepare(
-      "SELECT * FROM customers WHERE id=?"
-    ).bind(customerId).first();
+      /^\d+$/.test(pointsMatch[1])
+        ? "SELECT * FROM customers WHERE id=?"
+        : "SELECT * FROM customers WHERE phone=?"
+    ).bind(decodeURIComponent(pointsMatch[1])).first();
 
     if (!customer) {
       return error("الزبون غير موجود", 404);
@@ -1919,6 +1956,37 @@ async function api(req, env, url) {
       text(d.reason || "تعديل يدوي من الإدارة", 200)
     );
 
+    return json({ success: true });
+  }
+
+  const customerCouponMatch = path.match(/^\/api\/admin\/customers\/([^/]+)\/coupons$/);
+  if (customerCouponMatch && method === "POST") {
+    const phone = decodeURIComponent(customerCouponMatch[1]);
+    const d = await body(req);
+    const code = text(d.code, 50).toUpperCase();
+    const customer = await findCustomer(db, phone);
+    const coupon = await getCoupon(db, code);
+    if (!customer) return error("الزبون غير موجود", 404);
+    if (!coupon || Number(coupon.active) !== 1) return error("القسيمة غير موجودة أو متوقفة", 404);
+    const existing = await db.prepare("SELECT id FROM customer_coupons WHERE phone=? AND coupon_id=? AND used=0").bind(phone, coupon.id).first();
+    if (existing) return error("القسيمة مخصصة لهذا الزبون مسبقاً");
+    await db.prepare("INSERT INTO customer_coupons(phone,coupon_id) VALUES(?,?)").bind(phone, coupon.id).run();
+    return json({ success: true });
+  }
+
+  const customerPasswordMatch = path.match(/^\/api\/admin\/customers\/([^/]+)\/password$/);
+  if (customerPasswordMatch && ["PUT", "POST"].includes(method)) {
+    const phone = decodeURIComponent(customerPasswordMatch[1]);
+    const d = await body(req);
+    const password = String(d.password || "");
+    if (password.length < 6) return error("كلمة المرور يجب ألا تقل عن 6 أحرف");
+    const customer = await findCustomer(db, phone);
+    if (!customer) return error("الزبون غير موجود", 404);
+    const credentials = await createPassword(password);
+    await db.batch([
+      db.prepare("UPDATE customer_accounts SET password_hash=?,password_salt=? WHERE phone=?").bind(credentials.hash, credentials.salt, phone),
+      db.prepare("UPDATE customers SET password_hash=? WHERE phone=?").bind("p2:" + credentials.salt + ":" + credentials.hash, phone)
+    ]);
     return json({ success: true });
   }
 
@@ -2035,6 +2103,19 @@ async function api(req, env, url) {
   const bannerDelete = path.match(
     /^\/api\/admin\/banners\/(\d+)$/
   );
+
+  if (bannerDelete && method === "PUT") {
+    const d = await body(req);
+    const id = Number(bannerDelete[1]);
+    const current = await db.prepare("SELECT * FROM store_banners WHERE id=?").bind(id).first();
+    if (!current) return error("الإعلان غير موجود", 404);
+    await db.prepare("UPDATE store_banners SET active=?,sort_order=? WHERE id=?").bind(
+      d.active === undefined ? current.active : (d.active ? 1 : 0),
+      d.sort_order === undefined ? current.sort_order : Math.floor(number(d.sort_order)),
+      id
+    ).run();
+    return json({ success: true });
+  }
 
   if (bannerDelete && method === "DELETE") {
     await db.prepare(
