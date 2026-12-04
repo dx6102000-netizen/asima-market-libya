@@ -68,8 +68,8 @@ th{background:#f6f7f4}
 
 <div class="box" id="loginBox">
 <h3>دخول الإدارة</h3>
-<label>رمز الإدارة (ADMIN_TOKEN)</label>
-<input id="token" type="password" placeholder="أدخل رمز الإدارة">
+<label>كلمة مرور الإدارة (ADMIN_PASSWORD)</label>
+<input id="token" type="password" placeholder="أدخل كلمة مرور الإدارة" autocomplete="current-password">
 <button onclick="login()">دخول</button>
 <p class="muted" id="msg">أدخل رمز الإدارة للدخول.</p>
 </div>
@@ -99,7 +99,7 @@ th{background:#f6f7f4}
 <div><label>الكمية المتوفرة</label><input name="stock" type="number" min="0"></div>
 </div>
 <label>صورة المنتج من الهاتف</label>
-<input id="imageFile" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
+<input id="imageFile" type="file" accept="image/jpeg,image/png,image/webp">
 <button type="button" class="edit" onclick="uploadImage()">رفع الصورة</button>
 <p id="uploadMsg" class="muted">اختر صورة ثم اضغط رفع الصورة.</p>
 <img id="imagePreview" class="preview hidden">
@@ -178,7 +178,7 @@ th{background:#f6f7f4}
 <p class="muted">صورة تظهر أعلى واجهة المتجر.</p>
 <label>رسالة الترحيب</label><textarea id="welcomeMessage" maxlength="500" rows="3" placeholder="أهلاً بك في العاصمة ماركت ❤️"></textarea>
 <label>نص الإعلان</label><textarea id="announcementText" maxlength="500" rows="3" placeholder="اكتب الإعلان الذي تريد عرضه للزبائن"></textarea>
-<label><input type="checkbox" id="announcementEnabled" style="width:auto"> تفعيل ظهور الإعلان في واجهة المتجر</label>
+  <label><input type="checkbox" id="announcementEnabled" style="width:auto"> تفعيل ظهور الإعلان في واجهة المتجر</label>
 <button type="submit">حفظ إعدادات واجهة المتجر</button><p id="storefrontMsg" class="status muted"></p>
 </form>
 </div>
@@ -189,13 +189,14 @@ th{background:#f6f7f4}
 <p class="muted">ارفع صور الإعلانات التي ستظهر للزبائن في شريط متحرك. يمكنك تفعيلها أو إيقافها وتغيير ترتيبها. الصور فقط دون نصوص أو روابط.</p>
 <form id="bannerUploadForm">
 <label>اختيار صور الإعلان (يمكن اختيار أكثر من صورة)</label>
-<input id="bannerFiles" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple required>
+<input id="bannerFiles" type="file" accept="image/jpeg,image/png,image/webp" multiple required>
 <button type="submit">رفع الصور المختارة</button>
 <p id="bannerUploadMsg" class="status muted"></p>
 </form>
 <button type="button" class="edit" onclick="loadBanners()">تحديث قائمة الإعلانات</button>
 <div id="bannersList" class="banner-admin-list"><p class="muted">اضغط تحديث قائمة الإعلانات.</p></div>
 </div>
+
 <div class="box">
 <h3>إدارة التوصيل المجاني</h3>
 <p class="muted">فعّل العرض وحدد الحد الأدنى للطلب ومدة استمراره بالدقائق.</p>
@@ -241,7 +242,7 @@ th{background:#f6f7f4}
 </main>
 
 <script>
-let token='';
+let token=localStorage.getItem('asima_admin_jwt')||'';
 let editingId=null;
 let productsCache=[];
 let searchTimer;
@@ -265,14 +266,14 @@ return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','
 }
 
 async function login(){
-token=$('#token').value.trim();
-if(!token){$('#msg').textContent='أدخل رمز الإدارة أولاً.';return}
+const password=$('#token').value;
+if(!password){$('#msg').textContent='أدخل كلمة مرور الإدارة أولاً.';return}
 try{
-await refresh();
-$('#dashboard').classList.remove('hidden');
-$('#loginBox').classList.add('hidden');
-$('#msg').textContent='تم الدخول بنجاح';
-}catch(e){$('#msg').textContent=e.message}
+const r=await fetch('/api/admin/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password})});
+const d=await r.json();if(!r.ok)throw Error(d.error||'تعذر تسجيل الدخول');
+token=d.token;localStorage.setItem('asima_admin_jwt',token);
+await refresh();$('#dashboard').classList.remove('hidden');$('#loginBox').classList.add('hidden');
+}catch(e){token='';localStorage.removeItem('asima_admin_jwt');$('#msg').textContent=e.message}
 }
 
 function showSection(id,button){
@@ -288,8 +289,8 @@ if(id==='settingsSection'){loadSettings();loadBanners()}
 }
 
 async function refresh(){
-const s=await api('/api/admin/stats');
-$('#stats').innerHTML=`<div class="stat">الطلبات<br><b>${esc(s.orders)}</b></div><div class="stat">المبيعات<br><b>${esc(s.sales)} د.ل</b></div><div class="stat">المنتجات<br><b>${esc(s.products)}</b></div>`;
+const r=await api('/api/admin/dashboard');const s=r.stats||{};
+$('#stats').innerHTML=`<div class="stat">الطلبات<br><b>${esc(s.orders??0)}</b></div><div class="stat">المبيعات<br><b>${esc(s.completed_sales??0)} د.ل</b></div><div class="stat">المنتجات<br><b>${esc(s.products??0)}</b></div><div class="stat">العملاء<br><b>${esc(s.customers??0)}</b></div>`;
 await Promise.all([loadProducts(),loadOrders(),loadCustomers()]);
 }
 
@@ -305,15 +306,16 @@ function searchProducts(){clearTimeout(searchTimer);searchTimer=setTimeout(()=>l
 
 async function loadOrders(){
 try{
-const data=await api('/api/admin/orders');const o=Array.isArray(data)?data:(data.orders||[]);
+const data=await api('/api/admin/orders?include_deleted=1');const o=Array.isArray(data)?data:(data.orders||[]);
 $('#orders').innerHTML=`<table><tr><th>رقم</th><th>الزبون</th><th>الهاتف</th><th>الإجمالي</th><th>الدفع</th><th>الحالة</th><th>تحديث</th><th>الإجراءات</th></tr>
-${o.map(x=>{const deleted=!!x.deleted_at;const labels={pending:'جديد - بانتظار تأكيد واتساب',processing:'قيد التجهيز',delivery:'قيد التوصيل',completed:'مكتمل',cancelled:'ملغي'};const status=x.status||'pending';return `<tr><td>${esc(x.id)}</td><td>${esc(x.customer_name)}</td><td>${esc(x.phone)}</td><td>${esc(x.total)} د.ل</td><td>${esc(x.payment_method_label||x.payment_method||'كاش')}</td><td>${deleted?'محذوف':esc(labels[status]||status)}</td><td>${deleted?'—':`<select onchange="updateStatus(${Number(x.id)},this.value)">${[['pending','جديد - بانتظار تأكيد واتساب'],['processing','قيد التجهيز'],['delivery','قيد التوصيل'],['completed','مكتمل'],['cancelled','ملغي']].map(([v,label])=>`<option value="${v}" ${status===v?'selected':''}>${label}</option>`).join('')}</select>`}</td><td><div class="actions">${deleted?`<button class="success" onclick="restoreOrder(${Number(x.id)})">استرجاع</button>`:`<button class="delete" onclick="deleteOrder(${Number(x.id)})">حذف</button>`}</div></td></tr>`}).join('')}</table>`;
+${o.map(x=>{const deleted=!!x.deleted_at;const labels={pending:'جديد - بانتظار تأكيد واتساب',processing:'قيد التجهيز',delivery:'قيد التوصيل',completed:'مكتمل',cancelled:'ملغي'};const status=x.status||'pending';return `<tr><td>${esc(x.id)}</td><td>${esc(x.customer_name)}</td><td>${esc(x.phone)}</td><td>${esc(x.total)} د.ل</td><td>${esc(x.payment_method==='services'?'خدمات - تحويل يدوي':'كاش عند الاستلام')}</td><td>${deleted?'محذوف':esc(labels[status]||status)}</td><td>${deleted?'—':`<select onchange="updateStatus(${Number(x.id)},this.value)">${[['pending','جديد - بانتظار تأكيد واتساب'],['processing','قيد التجهيز'],['delivery','قيد التوصيل'],['completed','مكتمل'],['cancelled','ملغي']].map(([v,label])=>`<option value="${v}" ${status===v?'selected':''}>${label}</option>`).join('')}</select>`}</td><td><div class="actions">${deleted?`<button class="success" onclick="restoreOrder(${Number(x.id)})">استرجاع</button>`:`<button class="delete" onclick="deleteOrder(${Number(x.id)})">حذف</button>`}</div></td></tr>`}).join('')}</table>`;
 }catch(e){$('#orders').textContent=e.message}
 }
 async function updateStatus(id,v){try{await api('/api/admin/orders/'+id,{method:'PATCH',body:JSON.stringify({status:v})});await loadOrders();await refreshStats()}catch(e){alert(e.message)}}
 async function deleteOrder(id){if(!confirm('هل تريد حذف الطلب؟ يمكنك استرجاعه إذا كان الخادم يعرض الطلبات المحذوفة.'))return;try{await api('/api/admin/orders/'+id,{method:'DELETE'});alert('تم حذف الطلب');await loadOrders();await refreshStats()}catch(e){alert(e.message)}}
 async function restoreOrder(id){if(!confirm('استرجاع هذا الطلب؟'))return;try{await api('/api/admin/orders/'+id+'/restore',{method:'POST'});alert('تم استرجاع الطلب');await loadOrders();await refreshStats()}catch(e){alert(e.message)}}
-async function refreshStats(){try{const s=await api('/api/admin/stats');$('#stats').innerHTML=`<div class="stat">الطلبات<br><b>${esc(s.orders)}</b></div><div class="stat">المبيعات<br><b>${esc(s.sales)} د.ل</b></div><div class="stat">المنتجات<br><b>${esc(s.products)}</b></div>`}catch(e){}}
+async function refreshStats(){try{const r=await api('/api/admin/dashboard');const s=r.stats||{};$('#stats').innerHTML=`<div class="stat">الطلبات<br><b>${esc(s.orders??0)}</b></div><div class="stat">المبيعات<br><b>${esc(s.completed_sales??0)} د.ل</b></div><div class="stat">المنتجات<br><b>${esc(s.products??0)}</b></div>`}catch(e){}}
+
 async function loadCustomers(){
 try{
 const data=await api('/api/admin/customers');const c=Array.isArray(data)?data:(data.customers||[]);
@@ -321,12 +323,12 @@ $('#customers').innerHTML=`<table><tr><th>الاسم</th><th>الهاتف</th><t
 ${c.map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(x.phone)}</td><td>${esc(x.area)}</td><td>${Number(x.points||0)}</td><td>${Number(x.orders_count||0)}</td><td><button class="edit small" onclick="changePoints('${esc(x.phone)}')">تعديل النقاط</button></td><td><button class="small" onclick="assignCouponTo('${esc(x.phone)}')">إضافة قسيمة</button></td><td><button class="edit small" onclick="resetCustomerPassword('${esc(x.phone)}')">إعادة تعيين</button></td></tr>`).join('')}</table>`;
 }catch(e){$('#customers').textContent=e.message}
 }
-async function changePoints(phone){const raw=prompt('أدخل عدد النقاط المراد إضافتها أو خصمها.\nمثال: 50 للإضافة أو -20 للخصم');if(raw===null)return;const points=Number(raw);if(!Number.isFinite(points)||points===0){alert('أدخل رقماً صحيحاً غير صفر');return}const description=prompt('سبب تعديل النقاط؟')||'تعديل يدوي من الإدارة';try{await api('/api/admin/customers/'+encodeURIComponent(phone)+'/points',{method:'POST',body:JSON.stringify({points,description})});alert('تم تحديث نقاط العميل');await loadCustomers()}catch(e){alert(e.message)}}
+async function changePoints(phone){const raw=prompt('أدخل عدد النقاط المراد إضافتها أو خصمها.\nمثال: 50 للإضافة أو -20 للخصم');if(raw===null)return;const points=Number(raw);if(!Number.isFinite(points)||points===0){alert('أدخل رقماً صحيحاً غير صفر');return}const description=prompt('سبب تعديل النقاط؟')||'تعديل يدوي من الإدارة';try{await api('/api/admin/customers/'+encodeURIComponent(phone)+'/points',{method:'POST',body:JSON.stringify({points,reason:description})});alert('تم تحديث نقاط العميل');await loadCustomers()}catch(e){alert(e.message)}}
 async function assignCouponTo(phone){const code=prompt('أدخل كود القسيمة المراد تخصيصها للعميل '+phone);if(!code)return;try{await api('/api/admin/customers/'+encodeURIComponent(phone)+'/coupons',{method:'POST',body:JSON.stringify({code:code.trim()})});alert('تم تخصيص القسيمة للعميل')}catch(e){alert(e.message)}}
 async function resetCustomerPassword(phone){const password=prompt('أدخل كلمة السر الجديدة للعميل '+phone);if(password===null)return;if(!password){alert('كلمة السر لا يمكن أن تكون فارغة');return}if(!confirm('تأكيد تغيير كلمة سر هذا العميل؟'))return;try{await api('/api/admin/customers/'+encodeURIComponent(phone)+'/password',{method:'PUT',body:JSON.stringify({password})});alert('تم تغيير كلمة السر بنجاح')}catch(e){alert(e.message)}}
 
 async function uploadImage(){
-const file=$('#imageFile').files[0];if(!file){alert('اختر صورة أولاً');return}
+  const file=$('#imageFile').files[0];if(!file){alert('اختر صورة أولاً');return}
 const form=new FormData();form.append('image',file);
 try{$('#uploadMsg').textContent='جاري رفع الصورة...';const result=await api('/api/admin/images',{method:'POST',body:form});$('#productForm').elements.image_url.value=result.image_url;$('#uploadMsg').textContent='تم رفع الصورة بنجاح';$('#imagePreview').src=result.image_url;$('#imagePreview').classList.remove('hidden')}catch(e){$('#uploadMsg').textContent=e.message;alert(e.message)}
 }
@@ -347,6 +349,8 @@ try{const d={name:x.name,description:x.description||'',category:x.category||'',p
 }
 async function delProduct(id){if(!confirm('هل تريد حذف/إخفاء هذا المنتج من المتجر؟'))return;try{await api('/api/admin/products/'+id,{method:'DELETE'});alert('تم إخفاء المنتج');await loadProducts();await refreshStats()}catch(e){alert(e.message)}}
 
+if(token){refresh().then(()=>{$('#dashboard').classList.remove('hidden');$('#loginBox').classList.add('hidden')}).catch(()=>{token='';localStorage.removeItem('asima_admin_jwt')})}
+
 $('#productForm').onsubmit=async e=>{e.preventDefault();const f=e.target,d=productPayload(f);try{if(editingId){await api('/api/admin/products/'+editingId,{method:'PUT',body:JSON.stringify(d)});alert('تم تعديل الصنف بنجاح')}else{await api('/api/admin/products',{method:'POST',body:JSON.stringify(d)});alert('تمت إضافة المنتج بنجاح')}resetForm();await loadProducts();await refreshStats()}catch(err){alert(err.message)}};
 
 $('#couponForm').onsubmit=async e=>{e.preventDefault();const f=e.target,d=Object.fromEntries(new FormData(f));d.discount_value=Number(d.discount_value);d.min_subtotal=Number(d.min_subtotal||0);d.max_discount=d.max_discount?Number(d.max_discount):null;d.usage_limit=d.usage_limit?Number(d.usage_limit):null;if(d.expires_at)d.expires_at=new Date(d.expires_at).toISOString();else d.expires_at=null;try{await api('/api/admin/coupons',{method:'POST',body:JSON.stringify(d)});message('#couponCreateMsg','تم إنشاء القسيمة بنجاح.',true);f.reset();await loadCoupons()}catch(err){message('#couponCreateMsg',err.message)}};
@@ -360,10 +364,10 @@ $('#coupons').innerHTML=c.length?`<table><tr><th>الكود</th><th>نوع ال�
 
 /* إعدادات واجهة المتجر */
 async function loadStorefrontSettings(){
-try{const s=await api('/api/admin/settings/storefront');$('#storeName').value=s.store_name??'العاصمة ماركت';$('#storeLogo').value=s.store_logo??'';$('#storeCover').value=s.store_cover??'';$('#welcomeMessage').value=s.welcome_message??'أهلاً بك في العاصمة ماركت ❤️';$('#announcementText').value=s.announcement_text??'';$('#announcementEnabled').checked=s.announcement_enabled===true||s.announcement_enabled==='true'||s.announcement_enabled===1}
+try{const r=await api('/api/admin/settings');const s=r.settings||{};$('#storeName').value=s.store_name??'العاصمة ماركت';$('#storeLogo').value=s.store_logo??'';$('#storeCover').value=s.store_cover??'';$('#welcomeMessage').value=s.welcome_message??'أهلاً بك في العاصمة ماركت ❤️';$('#announcementText').value=s.announcement_text??'';$('#announcementEnabled').checked=s.announcement_enabled===true||s.announcement_enabled==='true'||s.announcement_enabled===1}
 catch(e){message('#storefrontMsg','تعذر تحميل إعدادات واجهة المتجر: '+e.message)}
 }
-$('#storefrontForm').onsubmit=async e=>{e.preventDefault();const data={store_name:$('#storeName').value.trim(),store_logo:$('#storeLogo').value.trim(),store_cover:$('#storeCover').value.trim(),welcome_message:$('#welcomeMessage').value.trim(),announcement_text:$('#announcementText').value.trim(),announcement_enabled:$('#announcementEnabled').checked};if(!data.store_name){message('#storefrontMsg','اكتب اسم المتجر أولاً.');return}try{await api('/api/admin/settings/storefront',{method:'PUT',body:JSON.stringify(data)});message('#storefrontMsg','تم حفظ إعدادات واجهة المتجر بنجاح.',true)}catch(err){message('#storefrontMsg','تعذر الحفظ: '+err.message)}};
+$('#storefrontForm').onsubmit=async e=>{e.preventDefault();const data={store_name:$('#storeName').value.trim(),store_logo:$('#storeLogo').value.trim(),store_cover:$('#storeCover').value.trim(),welcome_message:$('#welcomeMessage').value.trim(),announcement_text:$('#announcementText').value.trim(),announcement_enabled:$('#announcementEnabled').checked};if(!data.store_name){message('#storefrontMsg','اكتب اسم المتجر أولاً.');return}try{await api('/api/admin/settings',{method:'POST',body:JSON.stringify(data)});message('#storefrontMsg','تم حفظ إعدادات واجهة المتجر بنجاح.',true)}catch(err){message('#storefrontMsg','تعذر الحفظ: '+err.message)}};
 
 /* إدارة الإعلانات المصورة: المسارات مطابقة لمسارات الخادم */
 async function loadBanners(){
@@ -391,14 +395,15 @@ $('#bannerUploadForm').onsubmit=async e=>{
 e.preventDefault();
 const files=Array.from($('#bannerFiles').files||[]);
 if(!files.length){message('#bannerUploadMsg','اختر صورة واحدة على الأقل.');return}
-const allowed=['image/jpeg','image/png','image/webp','image/gif'];
-if(files.some(f=>!allowed.includes(f.type))){message('#bannerUploadMsg','صيغة غير مدعومة. استخدم JPG أو PNG أو WEBP أو GIF.');return}
+const allowed=['image/jpeg','image/png','image/webp'];
+if(files.some(f=>!allowed.includes(f.type))){message('#bannerUploadMsg','صيغة غير مدعومة. استخدم JPG أو PNG أو WEBP.');return}
 try{
 $('#bannerUploadMsg').textContent='جاري رفع الصور...';
 let done=0;
 for(const file of files){
 const form=new FormData();form.append('image',file);
-await api('/api/admin/banners',{method:'POST',body:form});
+const uploaded=await api('/api/admin/images',{method:'POST',body:form});
+await api('/api/admin/banners',{method:'POST',body:JSON.stringify({image_url:uploaded.image_url,image_key:uploaded.image_key||uploaded.image_url,active:true,sort_order:done})});
 done++;
 $('#bannerUploadMsg').textContent='تم رفع '+done+' من '+files.length+' صورة...';
 }
@@ -426,26 +431,26 @@ try{await api('/api/admin/banners/'+id,{method:'DELETE'});alert('تم حذف ا�
 
 async function loadSettings(){
 try{
-const s=await api('/api/admin/settings');
+const r=await api('/api/admin/settings');const s=r.settings||{};
 const val=(...keys)=>{for(const k of keys)if(s[k]!==undefined&&s[k]!==null)return s[k];return undefined};
-const free=val('free_delivery','freeDelivery','freeDeliveryEnabled','free_delivery_enabled');
+const free=val('free_delivery_enabled');
 const enabled=typeof free==='object'&&free!==null?(free.enabled??free.freeDeliveryEnabled):free;
 $('#freeEnabled').checked=enabled===true||enabled===1||enabled==='true';
-const minimum=val('free_delivery_minimum','freeDeliveryMinimum','minimum');
+const minimum=val('free_delivery_minimum');
 $('#freeMinimum').value=typeof free==='object'&&free!==null?(free.minimum??minimum??50):(minimum??50);
-$('#deliveryFee').value=val('delivery_fee','deliveryFee')??0;
-$('#actualDeliveryCost').value=val('actual_delivery_cost','actualDeliveryCost')??0;
+$('#deliveryFee').value=val('delivery_fee')??0;
+$('#actualDeliveryCost').value=val('actual_delivery_cost')??0;
 const tiers=val('tiers','customer_tiers')||s;
-$('#tierBronze').value=tiers.bronze??tiers.bronze_threshold??500;
-$('#tierSilver').value=tiers.silver??tiers.silver_threshold??1500;
-$('#tierGold').value=tiers.gold??tiers.gold_threshold??3000;
+$('#tierBronze').value=tiers.tier_bronze??500;
+$('#tierSilver').value=tiers.tier_silver??1500;
+$('#tierGold').value=tiers.tier_gold??3000;
 }catch(e){alert('تعذر تحميل الإعدادات: '+e.message)}
 await loadStorefrontSettings();
 }
 
-$('#freeDeliveryForm').onsubmit=async e=>{e.preventDefault();const enabled=$('#freeEnabled').checked,minimum=Number($('#freeMinimum').value||0),duration_minutes=Number($('#freeDuration').value||0);if(enabled&&duration_minutes<=0){message('#freeMsg','حدد مدة صحيحة للعرض.');return}try{await api('/api/admin/settings/free-delivery',{method:'PUT',body:JSON.stringify({enabled,minimum,duration_minutes})});message('#freeMsg','تم حفظ إعدادات التوصيل المجاني.',true)}catch(err){message('#freeMsg',err.message)}};
-$('#deliveryForm').onsubmit=async e=>{e.preventDefault();try{await api('/api/admin/settings/delivery',{method:'PUT',body:JSON.stringify({delivery_fee:Number($('#deliveryFee').value||0),actual_delivery_cost:Number($('#actualDeliveryCost').value||0)})});message('#deliveryMsg','تم حفظ رسوم وتكلفة التوصيل.',true)}catch(err){message('#deliveryMsg',err.message)}};
-$('#tiersForm').onsubmit=async e=>{e.preventDefault();const bronze=Number($('#tierBronze').value),silver=Number($('#tierSilver').value),gold=Number($('#tierGold').value);if(!(bronze<=silver&&silver<=gold)){message('#tiersMsg','يجب أن يكون حد البرونزي أقل من الفضي، والفضي أقل من الذهبي.');return}try{await api('/api/admin/settings/tiers',{method:'PUT',body:JSON.stringify({bronze,silver,gold})});message('#tiersMsg','تم حفظ شرائح العملاء بنجاح.',true)}catch(err){message('#tiersMsg',err.message)}};
+$('#freeDeliveryForm').onsubmit=async e=>{e.preventDefault();const enabled=$('#freeEnabled').checked,minimum=Number($('#freeMinimum').value||0),duration_minutes=Number($('#freeDuration').value||0);if(enabled&&duration_minutes<=0){message('#freeMsg','حدد مدة صحيحة للعرض.');return}try{await api('/api/admin/settings',{method:'POST',body:JSON.stringify({free_delivery_enabled:enabled,free_delivery_minimum:minimum,free_delivery_until:enabled?new Date(Date.now()+duration_minutes*60000).toISOString():''})});message('#freeMsg','تم حفظ إعدادات التوصيل المجاني.',true)}catch(err){message('#freeMsg',err.message)}};
+$('#deliveryForm').onsubmit=async e=>{e.preventDefault();try{await api('/api/admin/settings',{method:'POST',body:JSON.stringify({delivery_fee:Number($('#deliveryFee').value||0),actual_delivery_cost:Number($('#actualDeliveryCost').value||0)})});message('#deliveryMsg','تم حفظ رسوم وتكلفة التوصيل.',true)}catch(err){message('#deliveryMsg',err.message)}};
+$('#tiersForm').onsubmit=async e=>{e.preventDefault();const bronze=Number($('#tierBronze').value),silver=Number($('#tierSilver').value),gold=Number($('#tierGold').value);if(!(bronze<=silver&&silver<=gold)){message('#tiersMsg','يجب أن يكون حد البرونزي أقل من الفضي، والفضي أقل من الذهبي.');return}try{await api('/api/admin/settings',{method:'POST',body:JSON.stringify({tier_bronze:bronze,tier_silver:silver,tier_gold:gold})});message('#tiersMsg','تم حفظ شرائح العملاء بنجاح.',true)}catch(err){message('#tiersMsg',err.message)}};
 </script>
 </body>
-</html> 
+</html>
