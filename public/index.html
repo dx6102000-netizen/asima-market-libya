@@ -327,7 +327,7 @@ async function addCategory(){const name=document.getElementById('newCategoryName
 async function renameCategory(id,old){const name=prompt('اسم القسم الجديد',old);if(!name||!name.trim())return;try{await api('/api/admin/categories/'+id,{method:'PUT',body:JSON.stringify({name:name.trim(),active:true})});await loadCategories()}catch(e){alert(e.message)}}
 async function toggleCategory(id,name,active){try{if(active&&!confirm('إخفاء القسم؟'))return;if(!active&&!confirm('إظهار القسم؟'))return;await api('/api/admin/categories/'+id,{method:'PUT',body:JSON.stringify({name,active:!active})});await loadCategories()}catch(e){alert(e.message)}}
 async function deleteCategory(id,name){if(!confirm('حذف القسم '+name+' نهائياً؟ المنتجات المرتبطة ستبقى موجودة بدون تصنيف.'))return;try{await api('/api/admin/cate
-gories/'+id,{method:'DELETE'});await loadCategories();await loadProducts()}catch(e){alert(e.message)}}
+                                                                                                            gories/'+id,{method:'DELETE'});await loadCategories();await loadProducts()}catch(e){alert(e.message)}}
 async function loadAdminLogs(){try{const r=await api('/api/admin/logs');document.getElementById('adminLogs').innerHTML=(r.logs||[]).map(x=>`<div class="line"><span>${esc(x.details||x.action)}</span><small>${esc(x.created_at)}</small></div>`).join('')||'لا توجد تعديلات مسجلة'}catch(e){document.getElementById('adminLogs').textContent=e.message}}
 async function loadReviews(){try{const r=await api('/api/admin/reviews');document.getElementById('reviewsList').innerHTML=(r.reviews||[]).map(x=>`<div class="line"><span>طلب #${x.order_id} — ${esc(x.customer_name||x.phone)}<br>${'★'.repeat(Number(x.rating))}${'☆'.repeat(5-Number(x.rating))}<br>${esc(x.comment||'بدون تعليق')}</span></div>`).join('')||'لا توجد تقييمات'}catch(e){document.getElementById('reviewsList').textContent=e.message}}
 async function downloadBackup(){try{const r=await api('/api/admin/backup');const blob=new Blob([JSON.stringify(r.backup,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='asima-market-backup-'+new Date().toISOString().slice(0,10)+'.json';a.click();URL.revokeObjectURL(a.href)}catch(e){alert(e.message)}}
@@ -361,7 +361,7 @@ async function uploadImage(){
 const file=$('#imageFile').files[0];if(!file){alert('اختر صورة أولاً');return}
 const form=new FormData();form.append('image',file);
 try{$('#up
-     loadMsg').textContent='جاري رفع الصورة...';const result=await api('/api/admin/images',{method:'POST',body:form});$('#productForm').elements.image_url.value=result.image_url;$('#uploadMsg').textContent='تم رفع الصورة بنجاح';$('#imagePreview').src=result.image_url;$('#imagePreview').classList.remove('hidden')}catch(e){$('#uploadMsg').textContent=e.message;alert(e.message)}
+      loadMsg').textContent='جاري رفع الصورة...';const result=await api('/api/admin/images',{method:'POST',body:form});$('#productForm').elements.image_url.value=result.image_url;$('#uploadMsg').textContent='تم رفع الصورة بنجاح';$('#imagePreview').src=result.image_url;$('#imagePreview').classList.remove('hidden')}catch(e){$('#uploadMsg').textContent=e.message;alert(e.message)}
 }
 function editProduct(id){
 const x=productsCache.find(p=>Number(p.id)===Number(id));if(!x){alert('الصنف غير موجود');return}
@@ -487,3 +487,4 @@ $('#tiersForm').onsubmit=async e=>{e.preventDefault();const bronze=Number($('#ti
 </script>
 </body>
 </html>
+                          
