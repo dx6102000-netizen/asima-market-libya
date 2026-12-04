@@ -620,6 +620,8 @@ async function api(req, env, url) {
   }
 
   /* دخول الزبون */
+
+  /* دخول الزبون */
   if (
     ["/api/customer/login", "/api/auth/login"].includes(path) &&
     method === "POST"
@@ -637,6 +639,31 @@ async function api(req, env, url) {
       account.password_salt,
       account.password_hash
     ))) {
+      return error("رقم الهاتف أو كلمة المرور غير صحيحة", 401);
+    }
+
+    const token = await makeToken(
+      { role: "customer", phone },
+      env.JWT_SECRET
+    );
+
+    const customer = await getCustomerSummary(db, phone);
+
+    if (!customer) {
+      return error("تعذر تحميل بيانات الحساب", 404);
+    }
+
+    // منع إرسال أي بيانات خاصة بكلمة المرور للمتصفح
+    delete customer.password_hash;
+    delete customer.password_salt;
+
+    return json({
+      success: true,
+      token,
+      customer
+    });
+  }
+
       return error("رقم الهاتف أو كلمة المرور غير صحيحة", 401);
     }
 
