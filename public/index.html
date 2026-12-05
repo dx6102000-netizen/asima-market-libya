@@ -48,7 +48,7 @@ nav{position:sticky;bottom:0;background:#fff;border-top:1px solid #e4eae5;paddin
 <div id="accountBox" style="display:none"><div id="accountSummary" class="account-panel"></div><div id="myCoupons" class="account-panel" style="display:none"></div><button class="primary" onclick="showOrders()">طلباتي</button><button class="primary" onclick="loadAccountPoints()">سجل نقاطي</button><button class="primary" style="background:#8c3027" onclick="logoutCustomer()">تسجيل الخروج</button><div id="pointsInfo" class="hint"></div></div></div></div>
 <div class="modal" id="ordersModal" onclick="if(event.target===this)closeModal('ordersModal')"><div class="sheet"><button class="close" onclick="closeModal('ordersModal')">إغلاق</button><h2>متابعة الطلبات</h2><div id="ordersInfo" class="hint">أرقام الطلبات تظهر بعد تأكيدها.</div><hr><h3>متابعة طلب بدون حساب</h3><label class="field"><span>رقم الطلب</span><input id="trackOrderId" inputmode="numeric" placeholder="رقم الطلب"></label><label class="field"><span>رقم الهاتف المستخدم في الطلب</span><input id="trackPhone" inputmode="tel" placeholder="09xxxxxxxx"></label><button class="primary" onclick="trackOrder()">متابعة الطلب</button><div id="trackResult" class="hint"></div></div></div>
 <script>
-  let products=[],categories=[],cart=JSON.parse(localStorage.getItem('asima_cart')||'[]'),selectedCategory='all',dailyOnly=false,customerToken=localStorage.getItem('asima_customer_token')||'',authMode='login',favoriteIds=new Set(JSON.parse(localStorage.getItem('asima_favorites')||'[]'));
+    let products=[],categories=[],cart=JSON.parse(localStorage.getItem('asima_cart')||'[]'),selectedCategory='all',dailyOnly=false,customerToken=localStorage.getItem('asima_customer_token')||'',authMode='login',favoriteIds=new Set(JSON.parse(localStorage.getItem('asima_favorites')||'[]'));
 const money=n=>Number(n).toFixed(2)+' د.ل';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(path,opts={}){const headers={'content-type':'application/json',...(customerToken?{Authorization:'Bearer '+customerToken}:{}),...(opts.headers||{})};const r=await fetch(path,{...opts,headers});let d=await r.json();if(!r.ok)throw Error(d.error||'تعذر إكمال العملية');return d}
@@ -91,8 +91,7 @@ async function loadAccount(){
 async function loadAccountPoints(){try{const r=await api('/api/account/points');document.getElementById('pointsInfo').innerHTML=`رصيدك: <b>${Number(r.points||0)} نقطة</b><br>المستوى: ${esc(r.tier||'عادي')}<br>`+(r.transactions||[]).map(x=>`${esc(x.description)}: ${Number(x.points)>0?'+':''}${Number(x.points)} نقطة`).join('<br>')}catch(e){document.getElementById('pointsInfo').textContent=e.message}}
 async function repeatOrderById(orderId){try{const r=await api('/api/customer/orders');const order=(r.orders||[]).find(x=>Number(x.id)===Number(orderId));if(!order)return;const all=await api('/api/products');const catalog=all.products||[];const items=order.items||[];for(const it of items){const id=Number(it.product_id||it.id),qty=Number(it.quantity||1);const p=catalog.find(x=>Number(x.id)===id);if(!p)continue;const old=cart.find(x=>x.id===id);if(old)old.quantity+=qty;else cart.push({id:p.id,name:p.name,price:Number(p.price),quantity:qty})}saveCart();renderCart();closeModal('ordersModal');openCart()}catch(e){alert(e.message)}}
 function logoutCustomer(){customerToken='';localStorage.removeItem('asima_customer_token');document.getElementById('accountBox').style.display='none';document.getElementById('authBox').style.display='block';setAuthMode('login')}
-
-function toggleFavorite(id){if(favoriteIds.has(id))favoriteIds.delete(id);else favoriteIds.add(id);localStorage.setItem('asima_favorites',JSON.stringify([...favoriteIds]));renderProducts();loadSpecialProducts()}
+  function toggleFavorite(id){if(favoriteIds.has(id))favoriteIds.delete(id);else favoriteIds.add(id);localStorage.setItem('asima_favorites',JSON.stringify([...favoriteIds]));renderProducts();loadSpecialProducts()}
 
 function saveCart(){localStorage.setItem('asima_cart',JSON.stringify(cart));const count=cart.reduce((s,x)=>s+x.quantity,0);document.getElementById('cartCount').textContent=count;const floating=document.getElementById('floatCartCount');if(floating)floating.textContent=count}
 async function addCart(id){let p=products.find(x=>Number(x.id)===Number(id));if(!p){try{const r=await api('/api/products');p=(r.products||[]).find(x=>Number(x.id)===Number(id))}catch(e){}}if(!p)return;let x=cart.find(x=>Number(x.id)===Number(id));if(x)x.quantity++;else cart.push({id:Number(p.id),name:p.name,price:Number(p.price),quantity:1});saveCart();const b=document.querySelector('.floating-cart');if(b){b.classList.remove('pop');void b.offsetWidth;b.classList.add('pop')}try{const C=window.AudioContext||window.webkitAudioContext;if(C){const c=new C(),o=c.createOscillator(),g=c.createGain();o.frequency.value=720;g.gain.setValueAtTime(.035,c.currentTime);g.gain.exponentialRampToValueAtTime(.001,c.currentTime+.075);o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+.08);o.onended=()=>c.close()}}catch(e){}}
@@ -101,49 +100,113 @@ function cartLineTotal(x){const d=(window.quantityDeals||[]).find(z=>Number(z.pr
 function renderCart(){let sum=cart.reduce((s,x)=>s+cartLineTotal(x),0);document.getElementById('subtotal').textContent=money(sum);const mh=document.getElementById('minimumOrderHint');if(mh){const min=Number(window.minimumOrder||0);mh.textContent=min>sum?'الحد الأدنى للطلب '+money(min)+' د.ل — أضف '+money(min-sum)+' د.ل لإكمال الطلب':(min?'وصلت للحد الأدنى للطلب ✓':'');}document.getElementById('cartLines').innerHTML=cart.length?cart.map(x=>`<div class="line"><div>${esc(x.name)}<br><small>${money(x.price)} للقطعة${(window.quantityDeals||[]).some(d=>Number(d.product_id)===Number(x.id)&&Number(x.quantity)>=Number(d.min_quantity))?' — عرض الكمية مطبق':''}</small></div><div class="qty"><button onclick="changeQty(${x.id},-1)">−</button> ${x.quantity} <button onclick="changeQty(${x.id},1)">＋</button></div></div>`).join('')+'<div class="hint" style="margin-top:12px"><b>قد تحتاج أيضاً</b><div class="mini-grid">'+products.filter(p=>!cart.some(c=>Number(c.id)===Number(p.id))&&cart.some(c=>{const cp=products.find(z=>Number(z.id)===Number(c.id));return cp&&cp.category&&cp.category===p.category})).slice(0,4).map(p=>`<button class="chip" onclick="addCart(${Number(p.id)})">＋ ${esc(p.name)} — ${money(p.price)} د.ل</button>`).join('')+'</div></div>':'<div class="empty">السلة فارغة</div>';saveCart()}
 function changeQty(id,d){let x=cart.find(x=>x.id===id);if(x){x.quantity+=d;if(x.quantity<=0)cart=cart.filter(y=>y.id!==id)}renderCart()}
 function openCheckout(){if(!cart.length)return alert('السلة فارغة');const sum=cart.reduce((s,x)=>s+cartLineTotal(x),0),min=Number(window.minimumOrder||0);if(sum<min)return alert('الحد الأدنى للطلب '+money(min)+' د.ل. أضف '+money(min-sum)+' د.ل');closeModal('cartModal');document.getElementById('checkoutModal').classList.add('open')}
-  function closeModal(id){document.getElementById(id).classList.remove('open')}
+function closeModal(id){document.getElementById(id).classList.remove('open')}
 function openProfile(){document.getElementById('profileModal').classList.add('open');if(customerToken)loadAccount();else{document.getElementById('authBox').style.display='block';document.getElementById('accountBox').style.display='none'}}
 async function rateOrder(id,phone){const rating=Number(prompt('قيّم الطلب من 1 إلى 5 نجوم'));if(!rating||rating<1||rating>5)return alert('التقييم يجب أن يكون من 1 إلى 5');const comment=prompt('تعليق اختياري')||'';try{await api('/api/orders/review',{method:'POST',body:JSON.stringify({order_id:id,phone,rating,comment})});alert('شكراً لتقييمك')}catch(e){alert(e.message)}}
 async function trackOrder(){const order_id=document.getElementById('trackOrderId').value.trim(),phone=document.getElementById('trackPhone').value.trim(),out=document.getElementById('trackResult');out.textContent='جاري البحث...';try{const r=await api('/api/orders/track',{method:'POST',body:JSON.stringify({order_id,phone})});const o=r.order;const labels={pending:'قيد الانتظار',processing:'قيد التجهيز',delivery:'خرج للتوصيل',completed:'مكتمل',cancelled:'ملغي','جديد':'قيد الانتظار','مكتمل':'مكتمل'};out.innerHTML=`<div class="account-panel">الطلب #${esc(o.id)}<br><b>${esc(labels[o.status]||o.status)}</b><br>آخر تحديث: ${esc(o.updated_at||o.created_at)}<br>الإجمالي: ${money(o.total)} د.ل</div>`}catch(e){out.textContent=e.message}}
 async function showOrders(){document.getElementById('ordersModal').classList.add('open');if(customerToken){try{const r=await api('/api/customer/orders');const o=r.orders||[];document.getElementById('ordersInfo').innerHTML=o.length?o.map(x=>`<div class="line"><span>طلب #${x.id}<br><small>${esc(x.status)}</small><br><button class="chip" onclick="repeatOrderById(${Number(x.id)})">أعد الطلب</button> ${['completed','مكتمل'].includes(x.status)?`<button class="chip" onclick="rateOrder(${Number(x.id)},'${esc(x.phone||'')}')">قيّم الطلب</button>`:''}</span><b>${money(x.total)}</b></div>`).join(''):'لا توجد طلبات في حسابك'}catch(e){document.getElementById('ordersInfo').textContent=e.message}}}
+
 async function submitOrder(){
   const ids=['fullName','phone','area','address','landmark'];
   const customer={};
   ids.forEach(id=>customer[id==='fullName'?'full_name':id]=document.getElementById(id).value.trim());
+
   const note=document.getElementById('note').value.trim();
   const method=document.getElementById('deliveryMethod').value;
-  if(!customer.full_name||!customer.phone||(method==='delivery'&&(!customer.area||!customer.address)))return alert('أكمل الاسم ورقم الهاتف والعنوان المطلوب للتوصيل');
+
+  if(!customer.full_name||!customer.phone||(method==='delivery'&&(!customer.area||!customer.address))){
+    return alert('أكمل الاسم ورقم الهاتف والعنوان المطلوب للتوصيل');
+  }
+
   if(!cart.length)return alert('السلة فارغة');
+
   const btn=document.querySelector('#checkoutModal .primary');
-  btn.disabled=true;btn.textContent='جارٍ تسجيل الطلب...';
-  let waWindow=null;
-  try{waWindow=window.open('about:blank','_blank');}catch(e){}
+  btn.disabled=true;
+  btn.textContent='جارٍ تسجيل الطلب...';
+
   try{
-    const result=await api('/api/orders',{method:'POST',body:JSON.stringify({
-      customer_name:customer.full_name,phone:customer.phone,area:customer.area,
-      address:method==='pickup'?'استلام من المتجر':customer.address,
-      landmark:customer.landmark,fulfillment:method,notes:note,
-      items:cart.map(x=>({id:x.id,quantity:x.quantity})),payment_method:document.querySelector('input[name="paymentMethod"]:checked')?.value||'cash',coupon_code:document.getElementById('couponCode').value.trim(),use_points:document.getElementById('usePoints').checked
-    })});
+    const result=await api('/api/orders',{
+      method:'POST',
+      body:JSON.stringify({
+        customer_name:customer.full_name,
+        phone:customer.phone,
+        area:customer.area,
+        address:method==='pickup'?'استلام من المتجر':customer.address,
+        landmark:customer.landmark,
+        fulfillment:method,
+        notes:note,
+        items:cart.map(x=>({id:x.id,quantity:x.quantity})),
+        payment_method:document.querySelector('input[name="paymentMethod"]:checked')?.value||'cash',
+        coupon_code:document.getElementById('couponCode').value.trim(),
+        use_points:document.getElementById('usePoints').checked
+      })
+    });
+
     const order=result.order||result;
     const orderNumber=result.order_number||order.order_number||order.id;
     const items=result.items||[];
-    const lines=items.map(x=>`• ${x.name} × ${x.quantity} = ${money(x.line_total??(x.price*x.quantity))}`).join('\n');
-    const addressText=method==='pickup'?'استلام من المتجر':`${customer.area} - ${customer.address}${customer.landmark?' - '+customer.landmark:''}`;
-    const msg=['طلب جديد من العاصمة ماركت',`رقم الطلب: ${orderNumber}`,`الاسم: ${customer.full_name}`,`الهاتف: ${customer.phone}`,'تفاصيل المنتجات:',lines,`المجموع: ${money(result.subtotal??order.subtotal)}`,`الخصم: ${money(result.discount??order.discount??0)}`,`التوصيل: ${money(result.delivery_fee??order.delivery_fee)}`,`الإجمالي: ${money(result.total??order.total)}`,`طريقة الاستلام: ${method==='pickup'?'استلام من المتجر':'توصيل للمنزل'}`,`العنوان: ${addressText}`,`ملاحظة: ${note||'لا توجد'}`,`طريقة الدفع: ${document.querySelector('input[name="paymentMethod"]:checked')?.value==='services'?'خدمات - تحويل يدوي عبر واتساب':'كاش عند الاستلام'}`,'حالة الدفع: غير مؤكد - بانتظار الاتفاق اليدوي'].join('\n');
+
+    const lines=items.map(x=>
+      `• ${x.name} × ${x.quantity} = ${money(x.line_total??(x.price*x.quantity))}`
+    ).join('\n');
+
+    const addressText=method==='pickup'
+      ?'استلام من المتجر'
+      :`${customer.area} - ${customer.address}${customer.landmark?' - '+customer.landmark:''}`;
+
+    const msg=[
+      'طلب جديد من العاصمة ماركت',
+      `رقم الطلب: ${orderNumber}`,
+      `الاسم: ${customer.full_name}`,
+      `الهاتف: ${customer.phone}`,
+      'تفاصيل المنتجات:',
+      lines,
+      `المجموع: ${money(result.subtotal??order.subtotal??0)}`,
+      `الخصم: ${money(result.discount??order.discount??0)}`,
+      `التوصيل: ${money(result.delivery_fee??order.delivery_fee??0)}`,
+      `الإجمالي: ${money(result.total??order.total??0)}`,
+      `طريقة الاستلام: ${method==='pickup'?'استلام من المتجر':'توصيل للمنزل'}`,
+      `العنوان: ${addressText}`,
+      `ملاحظة: ${note||'لا توجد'}`,
+      `طريقة الدفع: ${document.querySelector('input[name="paymentMethod"]:checked')?.value==='services'?'خدمات - تحويل يدوي عبر واتساب':'كاش عند الاستلام'}`,
+      'حالة الدفع: غير مؤكد - بانتظار الاتفاق اليدوي'
+    ].join('\n');
+
     const rawNumber=String(result.whatsapp_number||'218945000537').replace(/\D/g,'');
-    const whatsappNumber=rawNumber.startsWith('218')?rawNumber:'218'+rawNumber.replace(/^0/,'');
+    const whatsappNumber=rawNumber.startsWith('218')
+      ?rawNumber
+      :'218'+rawNumber.replace(/^0/,'');
+
     const whatsappUrl=`https://wa.me/${whatsappNumber}?text=${encodeURIComponent(msg)}`;
-    localStorage.setItem('asima_customer',JSON.stringify({fullName:customer.full_name,phone:customer.phone,area:customer.area,address:customer.address,landmark:customer.landmark}));
-    cart=[];saveCart();closeModal('checkoutModal');
-    const info=document.getElementById('ordersInfo');
-    info.textContent=`تم تسجيل طلبك رقم ${orderNumber} وحفظه في المتجر. أكمل التأكيد بإرسال الرسالة عبر واتساب.`;showOrders();
-    if(waWindow&&!waWindow.closed)waWindow.location.href=whatsappUrl;
-    else info.innerHTML=`تم تسجيل طلبك رقم <b>${esc(orderNumber)}</b> وحفظه في المتجر. <a href="${whatsappUrl}" target="_blank" rel="noopener">اضغط هنا لفتح واتساب وإرسال التأكيد</a>`;
-    if(!customerToken)setTimeout(()=>{if(confirm('تم تسجيل طلبك بنجاح ❤️ هل ترغب في إنشاء حساب للاستفادة من النقاط والكوبونات ومتابعة طلباتك؟'))openProfile()},700);
-  }catch(e){if(waWindow&&!waWindow.closed)waWindow.close();alert(e.message)}
-  finally{btn.disabled=false;btn.textContent='تأكيد الطلب عبر واتساب'}
+
+    localStorage.setItem('asima_customer',JSON.stringify({
+      fullName:customer.full_name,
+      phone:customer.phone,
+      area:customer.area,
+      address:customer.address,
+      landmark:customer.landmark
+    }));
+
+    cart=[];
+    saveCart();
+    closeModal('checkoutModal');
+
+    document.getElementById('ordersInfo').textContent=
+      `تم تسجيل طلبك رقم ${orderNumber}. سيتم فتح واتساب لإرسال التأكيد.`;
+
+    showOrders();
+
+    // فتح واتساب في نفس الصفحة دون نافذة about:blank
+    window.location.href=whatsappUrl;
+
+  }catch(e){
+    alert('تعذر تسجيل الطلب: '+e.message);
+  }finally{
+    btn.disabled=false;
+    btn.textContent='تأكيد الطلب عبر واتساب';
+  }
 }
+
 document.querySelectorAll('input[name="paymentMethod"]').forEach(x=>x.addEventListener('change',()=>document.getElementById('servicesHint').style.display=document.querySelector('input[name="paymentMethod"]:checked').value==='services'?'block':'none'));
 saveCart();init();
 </script></body></html>
