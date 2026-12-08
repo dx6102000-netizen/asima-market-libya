@@ -1421,7 +1421,7 @@ async function api(req, env, url) {
   const areaFeeMatch=path.match(/^\/api\/admin\/area-fees\/(\d+)$/);
   if(areaFeeMatch&&method==="DELETE"){await db.prepare("DELETE FROM area_delivery_fees WHERE id=?").bind(Number(areaFeeMatch[1])).run();return json({success:true});}
 
-  /* رفع صور المنتجات إلى PixelVault مع الإبقاء على الصور القديمة في D1 */
+  /* رفع الصور الجديدة إلى ImageKit داخل مجلد العاصمة ماركت */
   if (path === "/api/admin/images" && method === "POST") {
     const contentType = req.headers.get("Content-Type") || "";
 
@@ -1429,12 +1429,11 @@ async function api(req, env, url) {
       return error("صيغة رفع الصورة غير صحيحة");
     }
 
-    if (!env.PIXELVAULT_API_KEY) {
-      return error("مفتاح رفع الصور غير مضبوط في Cloudflare", 500);
+    if (!env.IMAGEKIT_PRIVATE_KEY) {
+      return error("مفتاح ImageKit غير مضبوط في Cloudflare باسم IMAGEKIT_PRIVATE_KEY", 500);
     }
 
     let form;
-
     try {
       form = await req.formData();
     } catch {
@@ -1442,7 +1441,6 @@ async function api(req, env, url) {
     }
 
     const file = form.get("image") || form.get("file");
-
     if (!file || typeof file.arrayBuffer !== "function") {
       return error("اختر صورة أولاً");
     }
@@ -1451,38 +1449,15 @@ async function api(req, env, url) {
       return error("حجم الصورة يجب ألا يتجاوز 5 ميجابايت");
     }
 
-    const allowedTypes = [
-      "image/jpeg",
-      "image/png",
-      "image/webp"
-    ];
-
+    const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
     if (!allowedTypes.includes(file.type)) {
       return error("الصيغ المسموحة: JPG وPNG وWEBP فقط");
     }
 
     const imageData = new Uint8Array(await file.arrayBuffer());
-
-    const isJpeg =
-      imageData[0] === 0xFF &&
-      imageData[1] === 0xD8 &&
-      imageData[2] === 0xFF;
-
-    const isPng =
-      imageData[0] === 0x89 &&
-      imageData[1] === 0x50 &&
-      imageData[2] === 0x4E &&
-      imageData[3] === 0x47;
-
-    const isWebp =
-      imageData[0] === 0x52 &&
-      imageData[1] === 0x49 &&
-      imageData[2] === 0x46 &&
-      imageData[3] === 0x46 &&
-      imageData[8] === 0x57 &&
-      imageData[9] === 0x45 &&
-      imageData[10] === 0x42 &&
-      imageData[11] === 0x50;
+    const isJpeg = imageData[0] === 0xFF && imageData[1] === 0xD8 && imageData[2] === 0xFF;
+    const isPng = imageData[0] === 0x89 && imageData[1] === 0x50 && imageData[2] === 0x4E && imageData[3] === 0x47;
+    const isWebp = imageData[0] === 0x52 && imageData[1] === 0x49 && imageData[2] === 0x46 && imageData[3] === 0x46 && imageData[8] === 0x57 && imageData[9] === 0x45 && imageData[10] === 0x42 && imageData[11] === 0x50;
 
     if (
       (file.type === "image/jpeg" && !isJpeg) ||
@@ -1502,20 +1477,23 @@ async function api(req, env, url) {
         new Blob([imageData], { type: file.type }),
         safeName
       );
+      uploadForm.append("fileName", safeName);
+      uploadForm.append("folder", "/asima-market");
+      uploadForm.append("useUniqueFileName", "true");
 
+      const credentials = btoa(env.IMAGEKIT_PRIVATE_KEY + ":");
       const uploadResponse = await fetch(
-        "https://api.pixelvault.dev/v1/images",
+        "https://upload.imagekit.io/api/v1/files/upload",
         {
           method: "POST",
           headers: {
-            "Authorization": "Bearer " + env.PIXELVAULT_API_KEY
+            "Authorization": "Basic " + credentials
           },
           body: uploadForm
         }
       );
 
       let uploadResult;
-
       try {
         uploadResult = await uploadResponse.json();
       } catch {
@@ -1523,22 +1501,18 @@ async function api(req, env, url) {
       }
 
       if (!uploadResponse.ok) {
-        const providerMessage =
-          uploadResult?.message ||
-          uploadResult?.error ||
-          "رفض مزود الصور عملية الرفع";
-
+        const providerMessage = uploadResult?.message || uploadResult?.help || uploadResult?.error || "رفض ImageKit عملية الرفع";
         return error(
-          "فشل رفع الصورة إلى PixelVault: " + text(providerMessage, 180),
-          uploadResponse.status >= 500 ? 502 : 400
+          "فشل رفع الصورة إلى ImageKit: " + text(providerMessage, 180),
+          uploadResponse.status === 401 || uploadResponse.status === 403 ? 502 : (uploadResponse.status >= 500 ? 502 : 400)
         );
       }
 
-      const imageUrl = text(uploadResult?.data?.url, 2000);
-      const imageId = text(uploadResult?.data?.id || "", 200);
+      const imageUrl = text(uploadResult?.url, 2000);
+      const imageId = text(uploadResult?.fileId || "", 200);
 
       if (!imageUrl || !/^https:\/\/[^ ]+$/i.test(imageUrl)) {
-        return error("تم الاتصال بمزود الصور لكن لم يرجع رابط صورة صالحاً", 502);
+        return error("ImageKit لم يرجع رابط صورة صالحاً", 502);
       }
 
       return json({
@@ -1546,12 +1520,12 @@ async function api(req, env, url) {
         image_url: imageUrl,
         id: imageId || imageUrl,
         image_key: imageId || imageUrl,
-        message: "تم رفع الصورة بنجاح"
+        message: "تم رفع الصورة بنجاح إلى ImageKit"
       }, 201);
 
     } catch (e) {
       return error(
-        "تعذر رفع الصورة إلى PixelVault: " + text(e?.message || "خطأ غير معروف", 180),
+        "تعذر رفع الصورة إلى ImageKit: " + text(e?.message || "خطأ غير معروف", 180),
         502
       );
     }
