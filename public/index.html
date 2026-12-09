@@ -654,7 +654,7 @@ async function submitOrder() {
     const total = num(result.total ?? result.order?.total);
     const delivery = num(result.delivery_fee ?? result.order?.delivery_fee);
     const discount = num(result.discount ?? result.order?.discount);
-    const waRaw = result.whatsapp_number || storeConfig.whatsappNumber || '218945000537';
+    const waRaw = result.whatsapp_number || storeConfig.whatsappNumber || '0945000537';
     const waNumber = String(waRaw).replace(/[^0-9]/g,'');
     const lines = [
       'طلب جديد من العاصمة ماركت',
