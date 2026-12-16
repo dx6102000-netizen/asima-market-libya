@@ -1530,7 +1530,55 @@ async function api(req, env, url) {
       );
     }
   }
+  /* معاينة صور PixelVault القديمة - قراءة فقط */
+  if (path === "/api/admin/images/migrate/preview" && method === "GET") {
+    try {
+      const base = "https://img.pixelvault.dev/proj_d5xebqhi92l8/";
 
+      const products = await db.prepare(`
+        SELECT
+          COUNT(*) AS total,
+          COUNT(DISTINCT image_url) AS unique_urls
+        FROM products
+        WHERE image_url LIKE ?
+      `).bind(base + "%").first();
+
+      const banners = await db.prepare(`
+        SELECT
+          COUNT(*) AS total,
+          COUNT(DISTINCT image_url) AS unique_urls
+        FROM store_banners
+        WHERE image_url LIKE ?
+      `).bind(base + "%").first();
+
+      const duplicates = await db.prepare(`
+        SELECT image_url, COUNT(*) AS uses
+        FROM products
+        WHERE image_url LIKE ?
+        GROUP BY image_url
+        HAVING COUNT(*) > 1
+        ORDER BY uses DESC
+        LIMIT 20
+      `).bind(base + "%").all();
+
+      return json({
+        success: true,
+        mode: "preview_only",
+        message: "معاينة فقط، لم يتم نقل أو تعديل أو حذف أي صورة",
+        products: {
+          total: Number(products?.total || 0),
+          unique_urls: Number(products?.unique_urls || 0)
+        },
+        banners: {
+          total: Number(banners?.total || 0),
+          unique_urls: Number(banners?.unique_urls || 0)
+        },
+        duplicates: duplicates.results || []
+      });
+    } catch (e) {
+      return error("فشل فحص الصور: " + text(e?.message || "خطأ غير معروف", 180), 500);
+    }
+  }
   /* لوحة الإحصائيات */
   if (["/api/admin/dashboard", "/api/admin/stats"].includes(path) && method === "GET") {
     const products = await db.prepare(`
