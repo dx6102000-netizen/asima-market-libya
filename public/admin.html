@@ -184,6 +184,12 @@ main{padding:9px}
 </section>
 
 <section id="couponsSection" class="hidden">
+  <div class="box">
+<h3>فحص صور PixelVault القديمة</h3>
+<p class="muted">فحص الصور القديمة دون نقلها أو تعديلها أو حذفها.</p>
+<button type="button" onclick="previewImageMigration()">فحص الصور الآن</button>
+<pre id="imageMigrationResult" style="white-space:pre-wrap;direction:rtl;background:#f6f7f4;padding:12px;border-radius:9px"></pre>
+</div>
 <div class="box">
 <h3>إنشاء قسيمة خصم عامة</h3>
 <form id="couponForm">
@@ -991,6 +997,17 @@ async function previewImageMigration(){
   } catch(e) {
     result.textContent = 'فشل الفحص: ' + e.message;
   }
+}
+  async function previewImageMigration(){
+const result = $('#imageMigrationResult');
+result.textContent = 'جاري فحص الصور...';
+
+try {
+const d = await api('/api/admin/images/migrate/preview');
+result.textContent = JSON.stringify(d, null, 2);
+} catch(e) {
+result.textContent = 'فشل الفحص: ' + e.message;
+}
 }
 async function downloadBackup(){
 try{
