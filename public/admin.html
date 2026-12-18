@@ -182,14 +182,7 @@ main{padding:9px}
 <div id="customers">جاري التحميل...</div>
 </div>
 </section>
-
 <section id="couponsSection" class="hidden">
-  <div class="box">
-<h3>فحص صور PixelVault القديمة</h3>
-<p class="muted">فحص الصور القديمة دون نقلها أو تعديلها أو حذفها.</p>
-<button type="button" onclick="previewImageMigration()">فحص الصور الآن</button>
-<pre id="imageMigrationResult" style="white-space:pre-wrap;direction:rtl;background:#f6f7f4;padding:12px;border-radius:9px"></pre>
-</div>
 <div class="box">
 <h3>إنشاء قسيمة خصم عامة</h3>
 <form id="couponForm">
@@ -249,12 +242,13 @@ main{padding:9px}
 </section>
 
 <section id="settingsSection" class="hidden">
-  <div class="box">
-  <h3>فحص صور PixelVault القديمة</h3>
-  <p class="muted">فحص الصور القديمة دون نقلها أو تعديلها أو حذفها.</p>
-  <button type="button" onclick="previewImageMigration()">فحص الصور الآن</button>
-  <pre id="imageMigrationResult" style="white-space:pre-wrap;direction:rtl;background:#f6f7f4;padding:12px;border-radius:9px"></pre>
+<div class="box">
+<h3>فحص صور PixelVault القديمة</h3>
+<p class="muted">فحص الصور القديمة دون نقلها أو تعديلها أو حذفها.</p>
+<button type="button" onclick="previewImageMigration()">فحص الصور الآن</button>
+<pre id="imageMigrationResult" style="white-space:pre-wrap;direction:rtl;background:#f6f7f4;padding:12px;border-radius:9px"></pre>
 </div>
+
 <div class="box">
 <h3>واجهة المتجر</h3>
 <form id="storefrontForm">
@@ -384,7 +378,7 @@ main{padding:9px}
 
 <script>
 'use strict';
-let token=localStorage.getItem('asima_admin_jwt')||'',editingId=null,productsCache=[],categoriesCache=[],searchTimer=null;
+  let token=localStorage.getItem('asima_admin_jwt')||'',editingId=null,productsCache=[],categoriesCache=[],searchTimer=null;
 const $=s=>document.querySelector(s);
 const $$=s=>Array.from(document.querySelectorAll(s));
 
@@ -628,8 +622,7 @@ await loadCategories();
 await loadProducts()
 }catch(e){alert(e.message)}
 }
-
-async function loadQuantityDeals(){
+  async function loadQuantityDeals(){
 try{
 const d=await api('/api/admin/quantity-deals');
 const arr=rows(d,'deals');
@@ -798,8 +791,7 @@ const arr=rows(d,'banners');
 h.innerHTML=arr.length?arr.map(b=>`<div class="banner-admin-card"><img src="${esc(b.image_url)}" alt="إعلان" loading="lazy"><b>إعلان #${Number(b.id)}</b><div class="muted">${asBool(b.active)?'مفعّل':'متوقف'}</div><label>الترتيب</label><input type="number" id="bannerOrder${Number(b.id)}" value="${Number(b.sort_order||0)}"><div class="banner-controls"><button class="${asBool(b.active)?'cancel':'success'}" onclick="toggleBanner(${Number(b.id)},${asBool(b.active)?0:1})">${asBool(b.active)?'إيقاف':'تفعيل'}</button><button class="edit" onclick="saveBannerOrder(${Number(b.id)})">حفظ الترتيب</button><button class="delete" style="grid-column:1/-1" onclick="deleteBanner(${Number(b.id)})">حذف الإعلان</button></div></div>`).join(''):'<p class="muted">لا توجد إعلانات مصورة.</p>'
 }catch(e){h.textContent=e.message}
 }
-
-$('#bannerUploadForm').onsubmit=async e=>{
+  $('#bannerUploadForm').onsubmit=async e=>{
 e.preventDefault();
 const files=Array.from($('#bannerFiles').files||[]);
 if(!files.length)return;
@@ -987,28 +979,19 @@ const arr=rows(d,'logs');
 $('#adminLogs').innerHTML=arr.map(x=>`<div class="line"><span>${esc(x.details||x.action||'تعديل')}</span><small>${esc(x.created_at||'')}</small></div>`).join('')||'لا توجد تعديلات مسجلة.'
 }catch(e){$('#adminLogs').textContent=e.message}
 }
+
 async function previewImageMigration(){
-  const result = $('#imageMigrationResult');
-  result.textContent = 'جاري فحص الصور...';
+const result=$('#imageMigrationResult');
+result.textContent='جاري فحص الصور...';
 
-  try {
-    const d = await api('/api/admin/images/migrate/preview');
-    result.textContent = JSON.stringify(d, null, 2);
-  } catch(e) {
-    result.textContent = 'فشل الفحص: ' + e.message;
-  }
+try{
+const d=await api('/api/admin/images/migrate/preview');
+result.textContent=JSON.stringify(d,null,2);
+}catch(e){
+result.textContent='فشل الفحص: '+e.message;
 }
-  async function previewImageMigration(){
-const result = $('#imageMigrationResult');
-result.textContent = 'جاري فحص الصور...';
+}
 
-try {
-const d = await api('/api/admin/images/migrate/preview');
-result.textContent = JSON.stringify(d, null, 2);
-} catch(e) {
-result.textContent = 'فشل الفحص: ' + e.message;
-}
-}
 async function downloadBackup(){
 try{
 const d=await api('/api/admin/backup');
